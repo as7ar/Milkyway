@@ -129,7 +129,7 @@ Compression framing is disabled before negotiation. After `NetworkSettings`, eac
 - [ ] Implement the target version's login state machine using the completed packet codecs.
 - [x] Verify the NetherNet GameServerToken against the official Mojang JWKS using RS256, strict issuer/audience/expiry checks, bounded HTTP responses, and periodic key refresh.
 - [x] Bind the verified signaling identity to the Login identity envelope, including canonical HTTPS issuer, matching client public key, Xbox user ID, and display name.
-- [ ] Validate client-data JWT signatures with the verified client public key.
+- [x] Validate client-data JWT signatures with the verified client public key and enforce expiration/time claims.
 - [ ] Generate the ServerToClientHandshake WebToken and validate the ClientToServerHandshake response; confirm packet-encryption behavior for NetherNet with a retail client.
 - [x] Implement version-aware resource-pack packet codecs and bounded no-pack negotiation; actual pack delivery remains pending.
 - [ ] Create and destroy player sessions safely.
@@ -139,6 +139,10 @@ Compression framing is disabled before negotiation. After `NetworkSettings`, eac
 - A supported Bedrock client can complete authentication and reach the in-game state.
 - Invalid or incomplete login flows fail with an appropriate disconnect reason.
 - Sensitive tokens and identity data are never written to ordinary logs.
+
+
+
+The authenticated-login integration test exercises identity binding, client-data JWT signature/time validation, the handshake packet exchange, and empty resource-pack negotiation with generated test credentials. This is not a retail-client compatibility test; the handshake and encryption items remain open until verified with a supported Bedrock client.
 
 ### M5 — World and gameplay foundation
 
@@ -200,8 +204,8 @@ Implement the public API in modules/milkyway-api and the runtime/loader in a sep
 M1 transport, M2 protocol codecs, and M3 pre-authentication runtime are complete. M4 is active. Do not expand gameplay or the public plugin API until a retail Bedrock client can complete authenticated login.
 
 1. [x] Implement a fail-closed Mojang GameServerToken verifier using the official JWKS and bounded key refresh.
-2. [ ] Bind the verified NetherNet signaling identity to the Login identity envelope.
-3. [ ] Verify the client-data JWT with the authenticated P-384 client public key and validate required claims.
+2. [x] Bind the verified NetherNet signaling identity to the Login identity envelope.
+3. [x] Verify the client-data JWT with the authenticated P-384 client public key and validate required claims.
 4. [ ] Generate the ServerToClientHandshake WebToken and validate the ClientToServerHandshake transition.
 5. [ ] Confirm packet-encryption behavior over NetherNet with a retail client; DTLS already protects the transport.
 6. [ ] Send LoginSuccess only after every authentication and handshake check passes.
