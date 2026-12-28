@@ -170,7 +170,7 @@ async fn run_login_exchange(
     config: &SessionConfig,
     shutdown: &mut watch::Receiver<bool>,
 ) -> Result<()> {
-    let Some(message) = receive_message(connection, shutdown, config.idle_timeout).await? else {
+    let Some(message) = receive_message(connection, shutdown, config.login_timeout).await? else {
         return Ok(());
     };
     if message.channel != Channel::Reliable {
@@ -243,7 +243,7 @@ async fn run_login_exchange(
 
     let compression =
         BatchCompression::negotiated(PacketCompressionAlgorithm::Zlib, config.compression_threshold);
-    let Some(message) = receive_message(connection, shutdown, config.login_timeout).await? else {
+    let Some(message) = receive_message(connection, shutdown, config.idle_timeout).await? else {
         return Ok(());
     };
     if message.channel != Channel::Reliable {
@@ -478,7 +478,7 @@ mod tests {
         let login = LoginPacket {
             client_network_version: 2225,
             tokens: milkyway_protocol::bedrock::LoginTokens {
-                identity: r#"{"AuthenticationType":0,"Token":"token","Certificate":"{"chain":[]}"}"#.to_owned(),
+                identity: r#"{"AuthenticationType":0,"Token":"token","Certificate":"{\"chain\":[]}"}"#.to_owned(),
                 client: "client.jwt".to_owned(),
             },
         };
@@ -531,6 +531,6 @@ mod tests {
             .unwrap()
             .unwrap()
             .unwrap();
-        assert!(client.is_closed());
+        assert!(timeout(Duration::from_secs(5), client.recv()).await.unwrap().is_none());
     }
 }
