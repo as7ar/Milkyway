@@ -454,6 +454,33 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn world_does_not_allocate_air_chunks_and_enforces_loaded_chunk_limit() {
+        let mut settings = WorldSettings::default();
+        settings.max_loaded_chunks = 1;
+        let world = World::new(settings).unwrap();
+
+        assert!(!world
+            .set_block(BlockPos::new(0, 64, 0), BlockStateId::AIR)
+            .await
+            .unwrap());
+        assert_eq!(world.chunk_count().await, 0);
+
+        world
+            .set_block(BlockPos::new(0, 64, 0), BlockStateId(1))
+            .await
+            .unwrap();
+        assert_eq!(world.chunk_count().await, 1);
+
+        assert_eq!(
+            world
+                .set_block(BlockPos::new(16, 64, 0), BlockStateId(1))
+                .await,
+            Err(WorldError::ChunkLimitExceeded { limit: 1 })
+        );
+        assert_eq!(world.chunk_count().await, 1);
+    }
+
     #[test]
     fn rejects_invalid_world_settings() {
         let mut settings = WorldSettings::default();
