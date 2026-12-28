@@ -62,14 +62,14 @@ Implementation order:
 
 1. [x] Research and document the target Bedrock versions' NetherNet signaling and transport requirements.
 2. [x] Define the initial transport configuration, error, listener, and connection adapter types.
-3. [x] Add a bounded established-connection queue and hard connection cap; reject excess sessions instead of allowing unbounded queue growth.
+3. [x] Add a bounded established-connection queue and hard connection cap; reject excess sessions instead of allowing unbounded queue growth, with capacity recovery covered by integration tests.
 4. [x] Require verified client identity by default; permit unauthenticated connections only through an explicit local-testing option.
 5. [ ] Re-evaluate MCBRS-NetherNet against alternative implementations, including the Sans-I/O bedrock-crustaceans/nethernet stack, before the transport API is considered stable.
 6. [x] Verify local WebRTC ICE connectivity and DTLS/SCTP through a MilkyWay-owned integration test.
 7. [x] Negotiate and verify the ReliableDataChannel and UnreliableDataChannel channels.
 8. [x] Delegate NetherNet framing, fragmentation, and reassembly to the selected transport; keep the Bedrock protocol layer above transport payloads.
 9. [ ] Implement connection timeout, disconnect, cancellation, and cleanup behavior.
-10. [ ] Add bounded per-connection queues and configurable resource limits.
+10. [x] Delegate bounded per-connection queues, byte budgets, and message-size limits to the selected transport; expose its resource configuration.
 11. [ ] Add transport-level integration tests and diagnostics.
 
 **Acceptance criteria**

@@ -108,3 +108,95 @@ async fn rejects_zero_connection_capacity() {
         Err(milkyway_network::NetworkError::InvalidConfiguration(_))
     ));
 }
+
+#[tokio::test]
+async fn enforces_connection_cap_and_recovers_capacity_after_disconnect() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut config = NetworkConfig::new(
+        "127.0.0.1:0".parse().unwrap(),
+        ServerInfo::default(),
+    );
+    config.identity_path = directory.path().join("server_identity_key.pem");
+    config.transport.include_loopback_candidates = true;
+    config.max_connections = 1;
+    config.allow_unauthenticated = true;
+
+    let mut server = NetworkServer::bind(config).await.unwrap();
+    let url = format!("http://{}", server.local_addr());
+
+    let first_client = NetherNetClient::new(NetherNetClientConfig {
+        udp_bind_addrs: vec!["127.0.0.1:0".parse().unwrap()],
+        include_loopback_candidates: true,
+        ..Default::default()
+    })
+    .unwrap();
+    let (first_client_connection, _) = tokio::time::timeout(
+        Duration::from_secs(15),
+        first_client.connect(&url, "milkyway-capacity-first"),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let first_server_connection =
+        tokio::time::timeout(Duration::from_secs(15), server.accept())
+            .await
+            .unwrap()
+            .unwrap();
+
+    let second_client = NetherNetClient::new(NetherNetClientConfig {
+        udp_bind_addrs: vec!["127.0.0.1:0".parse().unwrap()],
+        include_loopback_candidates: true,
+        ..Default::default()
+    })
+    .unwrap();
+    let second_result = tokio::time::timeout(
+        Duration::from_secs(15),
+        second_client.connect(&url, "milkyway-capacity-second"),
+    )
+    .await
+    .unwrap();
+
+    if let Ok((second_connection, _)) = second_result {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !second_connection.is_closed() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+
+    assert!(
+        tokio::time::timeout(Duration::from_millis(500), server.accept())
+            .await
+            .is_err(),
+        "a second connection must not enter the accepted queue while capacity is full"
+    );
+
+    first_server_connection.close().await;
+    drop(first_server_connection);
+    first_client_connection.close().await;
+
+    let third_client = NetherNetClient::new(NetherNetClientConfig {
+        udp_bind_addrs: vec!["127.0.0.1:0".parse().unwrap()],
+        include_loopback_candidates: true,
+        ..Default::default()
+    })
+    .unwrap();
+    let (third_client_connection, _) = tokio::time::timeout(
+        Duration::from_secs(15),
+        third_client.connect(&url, "milkyway-capacity-third"),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let third_server_connection =
+        tokio::time::timeout(Duration::from_secs(15), server.accept())
+            .await
+            .unwrap()
+            .unwrap();
+
+    third_client_connection.close().await;
+    third_server_connection.close().await;
+    server.shutdown().await.unwrap();
+}
