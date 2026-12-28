@@ -267,7 +267,7 @@ mod tests {
     #[test]
     fn rejects_truncated_packet() {
         assert_eq!(
-            BedrockBatch::decode(&[GAME_PACKET_MARKER, 0x03, 0x01]),
+            BedrockBatch::decode(&[0x03, 0x01]),
             Err(BatchError::TruncatedPacket)
         );
     }
