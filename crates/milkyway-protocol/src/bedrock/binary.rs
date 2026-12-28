@@ -15,6 +15,7 @@ pub enum CodecError {
     BufferLimitExceeded { attempted: usize, limit: usize },
     UnsupportedEnumValue { type_name: &'static str, value: u64 },
     VersionFieldMismatch { field: &'static str, protocol: u32 },
+    UnsupportedProtocolVersion(u32),
     TrailingBytes(usize),
 }
 
@@ -31,6 +32,7 @@ impl fmt::Display for CodecError {
             Self::BufferLimitExceeded { attempted, limit } => write!(f, "encoded buffer size {attempted} exceeds limit {limit}"),
             Self::UnsupportedEnumValue { type_name, value } => write!(f, "unsupported {type_name} value: {value}"),
             Self::VersionFieldMismatch { field, protocol } => write!(f, "field {field} is incompatible with protocol {protocol}"),
+            Self::UnsupportedProtocolVersion(protocol) => write!(f, "unsupported protocol version: {protocol}"),
             Self::TrailingBytes(length) => write!(f, "packet payload contains {length} trailing bytes"),
         }
     }

@@ -63,6 +63,9 @@ impl BedrockPacketCodec for NetworkSettingsPacket {
     const ID: u32 = NETWORK_SETTINGS_PACKET_ID;
 
     fn encode_payload(&self, version: ProtocolVersion, writer: &mut Writer) -> Result<()> {
+        if ProtocolVersion::from_number(version.number()).is_none() {
+            return Err(CodecError::UnsupportedProtocolVersion(version.number()));
+        }
         let has_profile = version.number() >= ProtocolVersion::V1_26_70.number();
         if has_profile != self.sctp_recovery_profile.is_some() {
             return Err(CodecError::VersionFieldMismatch { field: "sctp_recovery_profile", protocol: version.number() });
@@ -79,6 +82,9 @@ impl BedrockPacketCodec for NetworkSettingsPacket {
     }
 
     fn decode_payload(version: ProtocolVersion, reader: &mut Reader<'_>) -> Result<Self> {
+        if ProtocolVersion::from_number(version.number()).is_none() {
+            return Err(CodecError::UnsupportedProtocolVersion(version.number()));
+        }
         let compression_threshold = reader.read_u16_le()?;
         let compression_algorithm = PacketCompressionAlgorithm::try_from(reader.read_u16_le()?)?;
         let client_throttle_enabled = reader.read_bool()?;
@@ -143,6 +149,25 @@ mod tests {
     }
 
     #[test]
+    fn rejects_unsupported_protocol_versions_before_reading_or_writing() {
+        let packet = NetworkSettingsPacket {
+            compression_threshold: 0,
+            compression_algorithm: PacketCompressionAlgorithm::None,
+            client_throttle_enabled: false,
+            client_throttle_threshold: 0,
+            client_throttle_scalar: 0.0,
+            sctp_recovery_profile: None,
+        };
+        let version = ProtocolVersion(2272);
+        let mut writer = Writer::default();
+        assert_eq!(packet.encode_payload(version, &mut writer), Err(CodecError::UnsupportedProtocolVersion(2272)));
+        assert!(writer.is_empty());
+        let mut reader = Reader::new(&[1, 2, 3]);
+        assert_eq!(NetworkSettingsPacket::decode_payload(version, &mut reader), Err(CodecError::UnsupportedProtocolVersion(2272)));
+        assert_eq!(reader.position(), 0);
+    }
+
+    #[test]
     fn rejects_version_mismatch_unknown_enums_and_trailing_bytes() {
         let packet = NetworkSettingsPacket {
             compression_threshold: 512,
@@ -156,7 +181,7 @@ mod tests {
         assert!(matches!(packet.encode_payload(ProtocolVersion::V1_26_60, &mut writer), Err(CodecError::VersionFieldMismatch { .. })));
         assert!(writer.is_empty());
         assert!(matches!(PacketCompressionAlgorithm::try_from(42), Err(CodecError::UnsupportedEnumValue { .. })));
-        let mut reader = Reader::new(&[0, 0, 0, 0, 0, 0, 0, 0, 0, 0xAA]);
+        let mut reader = Reader::new(&[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xAA]);
         assert_eq!(NetworkSettingsPacket::decode_payload(ProtocolVersion::V1_26_60, &mut reader), Err(CodecError::TrailingBytes(1)));
     }
 }
