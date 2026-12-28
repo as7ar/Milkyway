@@ -2,7 +2,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use milkyway_auth::{AuthError, BedrockHandshakeSigner, MojangTokenVerifier};
+use milkyway_auth::{AuthError, BedrockHandshakeSigner, MojangTokenVerifier, MOJANG_ISSUER};
 use milkyway_network::{Channel, ClientAuth, ClientIdentity, Jwt, Message, NetworkConfig, NetworkConnection, NetworkError, NetworkServer, TokenVerifier};
 use milkyway_protocol::bedrock::{
     BatchCompression, BatchError, BedrockBatch, BedrockPacket, ClientToServerHandshakePacket,
@@ -525,7 +525,9 @@ async fn run_login_exchange(
     Ok(())
 }
 
-const MOJANG_IDP_DOMAIN: &str = "authorization.franchise.minecraft-services.net";
+fn is_mojang_identity_domain(domain: &str) -> bool {
+    domain.trim_end_matches('/').eq_ignore_ascii_case(MOJANG_ISSUER.trim_end_matches('/'))
+}
 
 struct AuthenticatedLogin {
     xuid: String,
@@ -538,7 +540,7 @@ fn authenticate_login(
     verifier: Option<&dyn TokenVerifier>,
 ) -> std::result::Result<AuthenticatedLogin, &'static str> {
     let identity = connection_identity.ok_or("Client identity is not verified.")?;
-    if !identity.domain.eq_ignore_ascii_case(MOJANG_IDP_DOMAIN) {
+    if !is_mojang_identity_domain(&identity.domain) {
         return Err("Client identity provider is not trusted.");
     }
 
@@ -743,6 +745,28 @@ mod tests {
         .unwrap()
         .unwrap();
         connection
+    }
+
+    #[test]
+    fn accepts_only_the_canonical_https_mojang_identity_domain() {
+        assert!(is_mojang_identity_domain(
+            "https://authorization.franchise.minecraft-services.net"
+        ));
+        assert!(is_mojang_identity_domain(
+            "https://authorization.franchise.minecraft-services.net/"
+        ));
+        assert!(!is_mojang_identity_domain(
+            "authorization.franchise.minecraft-services.net"
+        ));
+        assert!(!is_mojang_identity_domain(
+            "http://authorization.franchise.minecraft-services.net"
+        ));
+        assert!(!is_mojang_identity_domain(
+            "https://authorization.franchise.minecraft-services.net.attacker.invalid"
+        ));
+        assert!(!is_mojang_identity_domain(
+            "https://authorization.franchise.minecraft-services.net/untrusted"
+        ));
     }
 
     #[tokio::test]

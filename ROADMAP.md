@@ -128,7 +128,7 @@ Compression framing is disabled before negotiation. After `NetworkSettings`, eac
 
 - [ ] Implement the target version's login state machine using the completed packet codecs.
 - [x] Verify the NetherNet GameServerToken against the official Mojang JWKS using RS256, strict issuer/audience/expiry checks, bounded HTTP responses, and periodic key refresh.
-- [ ] Bind the verified signaling identity to the Login identity envelope.
+- [x] Bind the verified signaling identity to the Login identity envelope, including canonical HTTPS issuer, matching client public key, Xbox user ID, and display name.
 - [ ] Validate client-data JWT signatures with the verified client public key.
 - [ ] Generate the ServerToClientHandshake WebToken and validate the ClientToServerHandshake response; confirm packet-encryption behavior for NetherNet with a retail client.
 - [ ] Implement resource-pack negotiation.
