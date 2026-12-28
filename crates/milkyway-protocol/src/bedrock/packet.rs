@@ -7,6 +7,7 @@ pub const LOGIN_PACKET_ID: u32 = 1;
 pub const PLAY_STATUS_PACKET_ID: u32 = 2;
 pub const SERVER_TO_CLIENT_HANDSHAKE_PACKET_ID: u32 = 3;
 pub const CLIENT_TO_SERVER_HANDSHAKE_PACKET_ID: u32 = 4;
+pub const DISCONNECT_PACKET_ID: u32 = 5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PacketDirection {
@@ -31,6 +32,13 @@ impl PacketDescriptor {
 }
 
 const PACKET_DESCRIPTORS: &[PacketDescriptor] = &[
+    PacketDescriptor {
+        id: DISCONNECT_PACKET_ID,
+        name: "Disconnect",
+        direction: PacketDirection::ServerToClient,
+        first_protocol: ProtocolVersion::V1_26_60,
+        last_protocol: ProtocolVersion::V1_26_70,
+    },
     PacketDescriptor {
         id: SERVER_TO_CLIENT_HANDSHAKE_PACKET_ID,
         name: "ServerToClientHandshake",
@@ -121,7 +129,7 @@ mod tests {
             assert_eq!(request.direction, PacketDirection::ClientToServer);
             assert_eq!(settings.id, NETWORK_SETTINGS_PACKET_ID);
             assert_eq!(settings.direction, PacketDirection::ServerToClient);
-            assert_eq!(registry.packets().count(), 6);
+            assert_eq!(registry.packets().count(), 7);
         }
     }
 

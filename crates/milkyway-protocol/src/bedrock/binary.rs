@@ -17,6 +17,7 @@ pub enum CodecError {
     VersionFieldMismatch { field: &'static str, protocol: u32 },
     UnsupportedProtocolVersion(u32),
     TrailingBytes(usize),
+    InvalidPacketFields(&'static str),
     InvalidJson,
     InvalidLoginEnvelope(&'static str),
 }
@@ -36,6 +37,7 @@ impl fmt::Display for CodecError {
             Self::VersionFieldMismatch { field, protocol } => write!(f, "field {field} is incompatible with protocol {protocol}"),
             Self::UnsupportedProtocolVersion(protocol) => write!(f, "unsupported protocol version: {protocol}"),
             Self::TrailingBytes(length) => write!(f, "packet payload contains {length} trailing bytes"),
+            Self::InvalidPacketFields(reason) => write!(f, "invalid packet fields: {reason}"),
             Self::InvalidJson => f.write_str("login identity contains invalid JSON"),
             Self::InvalidLoginEnvelope(reason) => write!(f, "invalid login identity envelope: {reason}"),
         }

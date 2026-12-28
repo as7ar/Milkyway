@@ -347,6 +347,56 @@ impl BedrockPacketCodec for ClientToServerHandshakePacket {
     }
 }
 
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DisconnectMessages {
+    pub message: String,
+    pub filtered_message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DisconnectPacket {
+    pub reason: i32,
+    pub hide_disconnect_reason: bool,
+    pub messages: Option<DisconnectMessages>,
+}
+
+impl BedrockPacketCodec for DisconnectPacket {
+    const ID: u32 = super::packet::DISCONNECT_PACKET_ID;
+
+    fn encode_payload(&self, version: ProtocolVersion, writer: &mut Writer) -> Result<()> {
+        ensure_supported_version(version)?;
+        if self.hide_disconnect_reason != self.messages.is_none() {
+            return Err(CodecError::InvalidPacketFields(
+                "disconnect messages must be omitted only when hide_disconnect_reason is true",
+            ));
+        }
+        writer.write_var_i32(self.reason)?;
+        writer.write_bool(self.hide_disconnect_reason)?;
+        if let Some(messages) = &self.messages {
+            writer.write_string(&messages.message)?;
+            writer.write_string(&messages.filtered_message)?;
+        }
+        Ok(())
+    }
+
+    fn decode_payload(version: ProtocolVersion, reader: &mut Reader<'_>) -> Result<Self> {
+        ensure_supported_version(version)?;
+        let reason = reader.read_var_i32()?;
+        let hide_disconnect_reason = reader.read_bool()?;
+        let messages = if hide_disconnect_reason {
+            None
+        } else {
+            Some(DisconnectMessages {
+                message: reader.read_string()?,
+                filtered_message: reader.read_string()?,
+            })
+        };
+        ensure_consumed(reader)?;
+        Ok(Self { reason, hide_disconnect_reason, messages })
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PlayStatusPacket {
     pub status: PlayStatus,
