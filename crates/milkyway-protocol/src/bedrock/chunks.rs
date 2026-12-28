@@ -109,12 +109,15 @@ impl BedrockPacketCodec for LevelChunkPacket {
 }
 
 fn validate_packet(packet: &LevelChunkPacket) -> Result<()> {
-    if packet.sub_chunk_count > MAX_LEVEL_CHUNK_SUB_CHUNKS
-        && packet.sub_chunk_count != u32::MAX
-        && packet.sub_chunk_count != u32::MAX - 1
-    {
+    let request_mode = packet.sub_chunk_count == u32::MAX;
+    if packet.sub_chunk_count > MAX_LEVEL_CHUNK_SUB_CHUNKS && !request_mode {
         return Err(CodecError::InvalidPacketFields(
             "sub_chunk_count exceeds the supported limit",
+        ));
+    }
+    if request_mode != packet.client_sub_chunk_limit.is_some() {
+        return Err(CodecError::InvalidPacketFields(
+            "client_sub_chunk_limit must be present only in sub-chunk request mode",
         ));
     }
     if packet.cache_metadata.len() > MAX_CACHE_METADATA_ENTRIES {
@@ -124,9 +127,7 @@ fn validate_packet(packet: &LevelChunkPacket) -> Result<()> {
         });
     }
     if packet.cache_enabled {
-        if packet.sub_chunk_count > MAX_LEVEL_CHUNK_SUB_CHUNKS
-            || packet.cache_metadata.len() != packet.sub_chunk_count as usize + 1
-        {
+        if request_mode || packet.cache_metadata.len() != packet.sub_chunk_count as usize + 1 {
             return Err(CodecError::InvalidPacketFields(
                 "cache metadata must contain one hash per sub-chunk plus the biome blob",
             ));
@@ -183,6 +184,30 @@ mod tests {
             let mut reader = Reader::new(writer.as_slice());
             assert_eq!(LevelChunkPacket::decode_payload(version, &mut reader).unwrap(), packet);
         }
+    }
+
+    #[test]
+    fn level_chunk_supports_explicit_sub_chunk_request_mode() {
+        let packet = LevelChunkPacket {
+            sub_chunk_count: u32::MAX,
+            client_sub_chunk_limit: Some(-1),
+            ..LevelChunkPacket::default()
+        };
+        let mut writer = Writer::default();
+        packet.encode_payload(ProtocolVersion::V1_26_70, &mut writer).unwrap();
+        let mut reader = Reader::new(writer.as_slice());
+        assert_eq!(
+            LevelChunkPacket::decode_payload(ProtocolVersion::V1_26_70, &mut reader).unwrap(),
+            packet
+        );
+
+        let invalid = LevelChunkPacket {
+            sub_chunk_count: u32::MAX,
+            ..LevelChunkPacket::default()
+        };
+        assert!(invalid
+            .encode_payload(ProtocolVersion::V1_26_70, &mut Writer::default())
+            .is_err());
     }
 
     #[test]
