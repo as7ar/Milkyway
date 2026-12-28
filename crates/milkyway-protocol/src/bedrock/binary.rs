@@ -204,17 +204,32 @@ impl Writer {
     }
 
     pub fn write_var_i32(&mut self, value: i32) -> Result<()> {
-        self.write_var_u32(((value << 1) ^ (value >> 31)) as u32)
+        self.write_var_u32(((value as u32) << 1) ^ ((value >> 31) as u32))
     }
 
     pub fn write_var_i64(&mut self, value: i64) -> Result<()> {
-        self.write_var_u64(((value << 1) ^ (value >> 63)) as u64)
+        self.write_var_u64(((value as u64) << 1) ^ ((value >> 63) as u64))
     }
 
     pub fn write_bytes(&mut self, bytes: &[u8]) -> Result<()> {
         if bytes.len() > u32::MAX as usize { return Err(CodecError::LengthOverflow); }
-        self.write_var_u32(bytes.len() as u32)?;
-        self.write_slice(bytes)
+
+        let mut prefix = [0u8; 5];
+        let mut value = bytes.len() as u32;
+        let mut prefix_len = 0;
+        while value >= 0x80 {
+            prefix[prefix_len] = (value as u8) | 0x80;
+            value >>= 7;
+            prefix_len += 1;
+        }
+        prefix[prefix_len] = value as u8;
+        prefix_len += 1;
+
+        let total = prefix_len.checked_add(bytes.len()).ok_or(CodecError::LengthOverflow)?;
+        self.reserve_write(total)?;
+        self.output.extend_from_slice(&prefix[..prefix_len]);
+        self.output.extend_from_slice(bytes);
+        Ok(())
     }
 
     pub fn write_string(&mut self, value: &str) -> Result<()> {
@@ -297,6 +312,17 @@ mod tests {
         assert_eq!(Reader::new(&[2]).read_bool(), Err(CodecError::InvalidBoolean(2)));
         assert_eq!(Reader::new(&[2, 0xC3, 0x28]).read_string(), Err(CodecError::InvalidUtf8));
         assert_eq!(Reader::new(&[5, 1, 2, 3, 4, 5]).read_bytes(4), Err(CodecError::LengthLimitExceeded { length: 5, limit: 4 }));
+    }
+
+    #[test]
+    fn writer_rejects_oversized_byte_array_without_partial_prefix() {
+        let mut writer = Writer::new(3);
+        writer.write_u8(0xAA).unwrap();
+        assert_eq!(
+            writer.write_bytes(&[1, 2, 3]),
+            Err(CodecError::BufferLimitExceeded { attempted: 5, limit: 3 })
+        );
+        assert_eq!(writer.as_slice(), &[0xAA]);
     }
 
     #[test]
