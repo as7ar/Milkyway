@@ -130,11 +130,18 @@ impl NetworkServer {
                         let permit = match permits.clone().try_acquire_owned() {
                             Ok(permit) => permit,
                             Err(_) => {
+                                let network_id = connection.network_id().to_owned();
                                 connection.close().await;
+                                tracing::warn!(
+                                    network_id,
+                                    max_connections = config.max_connections,
+                                    "rejecting NetherNet connection because the server is at capacity"
+                                );
                                 continue;
                             }
                         };
 
+                        let network_id = connection.network_id().to_owned();
                         if incoming_tx
                             .send(NetworkConnection::new(connection, permit))
                             .await
@@ -142,6 +149,8 @@ impl NetworkServer {
                         {
                             break;
                         }
+
+                        tracing::debug!(network_id, "accepted NetherNet connection");
                     }
                 }
             }

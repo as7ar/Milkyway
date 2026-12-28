@@ -8,6 +8,7 @@ license.workspace = true
 mcbrs-nethernet = { git = "https://github.com/MCB-RS/MCBRS-NetherNet", rev = "095e56d3d725e465a5ce9a489140a146f5258d58" }
 thiserror = "2"
 tokio = { version = "1", features = ["rt", "sync"] }
+tracing = "0.1"
 
 [dev-dependencies]
 tempfile = "3"
