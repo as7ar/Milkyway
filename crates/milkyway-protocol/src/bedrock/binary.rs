@@ -13,6 +13,9 @@ pub enum CodecError {
     InvalidUtf8,
     InvalidBoolean(u8),
     BufferLimitExceeded { attempted: usize, limit: usize },
+    UnsupportedEnumValue { type_name: &'static str, value: u64 },
+    VersionFieldMismatch { field: &'static str, protocol: u32 },
+    TrailingBytes(usize),
 }
 
 impl fmt::Display for CodecError {
@@ -26,6 +29,9 @@ impl fmt::Display for CodecError {
             Self::InvalidUtf8 => f.write_str("string contains invalid UTF-8"),
             Self::InvalidBoolean(value) => write!(f, "invalid boolean byte: {value}"),
             Self::BufferLimitExceeded { attempted, limit } => write!(f, "encoded buffer size {attempted} exceeds limit {limit}"),
+            Self::UnsupportedEnumValue { type_name, value } => write!(f, "unsupported {type_name} value: {value}"),
+            Self::VersionFieldMismatch { field, protocol } => write!(f, "field {field} is incompatible with protocol {protocol}"),
+            Self::TrailingBytes(length) => write!(f, "packet payload contains {length} trailing bytes"),
         }
     }
 }

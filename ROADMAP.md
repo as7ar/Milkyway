@@ -90,7 +90,7 @@ Continue in milkyway-protocol.
 - [x] Add bounded binary reader/writer primitives.
 - [x] Add VarInt, VarLong, little-endian numeric, string, UUID, and byte-array codecs.
 - [x] Add packet trait and version-aware packet registry.
-- [ ] Implement packet encode/decode with strict bounds checking.
+- [x] Implement initial RequestNetworkSettings and versioned NetworkSettings packet encode/decode with strict bounds checking.
 - [ ] Implement compression negotiation and batch compression/decompression.
 - [ ] Implement encryption primitives and packet encryption state required by the target login flow.
 - [ ] Add golden tests using captured or independently verified protocol fixtures.
