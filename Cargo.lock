@@ -1315,11 +1315,17 @@ dependencies = [
 name = "milkyway"
 version = "0.1.0"
 dependencies = [
+ "mcbrs-nethernet",
  "milkyway-api",
  "milkyway-entity",
+ "milkyway-network",
  "milkyway-protocol",
  "milkyway-scheduler",
  "milkyway-world",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

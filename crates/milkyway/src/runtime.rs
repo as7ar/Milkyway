@@ -3,11 +3,10 @@ use std::time::Duration;
 
 use milkyway_network::{Channel, Message, NetworkConfig, NetworkConnection, NetworkError, NetworkServer};
 use milkyway_protocol::bedrock::{
-    BatchCompression, BedrockBatch, BedrockPacket, ClientToServerHandshakePacket,
-    CodecError, CompressionError, DisconnectMessages, DisconnectPacket, LoginPacket,
-    NetworkSettingsPacket, PacketCompressionAlgorithm, PlayStatus, PlayStatusPacket,
-    ProtocolVersion, Reader, RequestNetworkSettingsPacket, Result as CodecResult,
-    ServerToClientHandshakePacket, SctpRecoveryProfile, Writer,
+    BatchCompression, BatchError, BedrockBatch, BedrockPacket, CodecError, CompressionError,
+    DisconnectMessages, DisconnectPacket, LoginPacket, NetworkSettingsPacket,
+    PacketCompressionAlgorithm, ProtocolVersion, Reader, RequestNetworkSettingsPacket,
+    SctpRecoveryProfile, Writer,
 };
 use tokio::sync::{watch, JoinSet};
 use tokio::task::JoinError;
@@ -19,6 +18,8 @@ pub type Result<T> = std::result::Result<T, ServerError>;
 pub enum ServerError {
     #[error(transparent)]
     Network(#[from] NetworkError),
+    #[error(transparent)]
+    Batch(#[from] BatchError),
     #[error(transparent)]
     Codec(#[from] CodecError),
     #[error(transparent)]
@@ -79,7 +80,7 @@ impl ServerRuntime {
         self.network.local_addr()
     }
 
-    pub async fn run(self, mut shutdown: watch::Receiver<bool>) -> Result<()> {
+    pub async fn run(mut self, mut shutdown: watch::Receiver<bool>) -> Result<()> {
         let (session_shutdown, session_shutdown_rx) = watch::channel(false);
         let mut sessions = JoinSet::new();
         let session_config = SessionConfig {
@@ -87,6 +88,12 @@ impl ServerRuntime {
             idle_timeout: self.config.idle_timeout,
             compression_threshold: self.config.compression_threshold,
         };
+
+        if *shutdown.borrow() {
+            let _ = session_shutdown.send(true);
+            self.network.shutdown().await?;
+            return Ok(());
+        }
 
         loop {
             tokio::select! {
@@ -163,7 +170,7 @@ async fn run_login_exchange(
     config: &SessionConfig,
     shutdown: &mut watch::Receiver<bool>,
 ) -> Result<()> {
-    let Some(message) = receive_message(connection, shutdown, config.login_timeout).await? else {
+    let Some(message) = receive_message(connection, shutdown, config.idle_timeout).await? else {
         return Ok(());
     };
     if message.channel != Channel::Reliable {
