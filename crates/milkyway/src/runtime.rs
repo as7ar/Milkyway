@@ -44,6 +44,18 @@ pub struct ServerConfig {
 }
 
 impl ServerConfig {
+    pub fn from_bind_address(
+        signaling_addr: SocketAddr,
+        identity_path: std::path::PathBuf,
+        allow_unauthenticated: bool,
+    ) -> Self {
+        Self::new(NetworkConfig::with_defaults(
+            signaling_addr,
+            identity_path,
+            allow_unauthenticated,
+        ))
+    }
+
     pub fn new(network: NetworkConfig) -> Self {
         Self {
             network,
