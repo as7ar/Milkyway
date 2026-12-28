@@ -101,8 +101,12 @@ impl BedrockHandshakeSigner {
             mcbrs_nethernet::identity::jose::SigningKey::from_pkcs8_pem(pem)
                 .map_err(|error| AuthError::InvalidServerIdentityKey(error.to_string()))?;
         let verifying_key = signing_key.verifying_key();
-        let mcbrs_nethernet::identity::jose::VerifyingKey::Es384(verifying_key) =
-            verifying_key;
+        let mcbrs_nethernet::identity::jose::VerifyingKey::Es384(verifying_key) = verifying_key
+        else {
+            return Err(AuthError::InvalidServerIdentityKey(
+                "server identity key must use P-384".to_owned(),
+            ));
+        };
         let public_key = p384::PublicKey::from_sec1_bytes(
             verifying_key.to_encoded_point(false).as_bytes(),
         )
