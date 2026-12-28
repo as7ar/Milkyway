@@ -674,4 +674,60 @@ mod tests {
         ));
     }
 
+
+    #[test]
+    fn server_to_client_handshake_uses_bounded_web_token_string() {
+        let packet = ServerToClientHandshakePacket {
+            token: "header.payload.signature".to_owned(),
+        };
+        let mut writer = Writer::default();
+        packet.encode_payload(ProtocolVersion::V1_26_60, &mut writer).unwrap();
+        assert_eq!(writer.as_slice()[0], packet.token.len() as u8);
+        assert_eq!(&writer.as_slice()[1..], packet.token.as_bytes());
+
+        let mut reader = Reader::new(writer.as_slice());
+        assert_eq!(
+            ServerToClientHandshakePacket::decode_payload(ProtocolVersion::V1_26_60, &mut reader).unwrap(),
+            packet
+        );
+    }
+
+    #[test]
+    fn server_to_client_handshake_rejects_oversized_and_invalid_tokens() {
+        let packet = ServerToClientHandshakePacket {
+            token: "x".repeat(MAX_HANDSHAKE_TOKEN_SIZE + 1),
+        };
+        let mut writer = Writer::default();
+        assert!(matches!(
+            packet.encode_payload(ProtocolVersion::V1_26_60, &mut writer),
+            Err(CodecError::LengthLimitExceeded { .. })
+        ));
+        assert!(writer.is_empty());
+
+        let mut reader = Reader::new(&[1, 0xff]);
+        assert_eq!(
+            ServerToClientHandshakePacket::decode_payload(ProtocolVersion::V1_26_60, &mut reader),
+            Err(CodecError::InvalidUtf8)
+        );
+    }
+
+    #[test]
+    fn client_to_server_handshake_has_no_payload() {
+        let packet = ClientToServerHandshakePacket;
+        let mut writer = Writer::default();
+        packet.encode_payload(ProtocolVersion::V1_26_70, &mut writer).unwrap();
+        assert!(writer.is_empty());
+
+        let mut reader = Reader::new(&[]);
+        assert_eq!(
+            ClientToServerHandshakePacket::decode_payload(ProtocolVersion::V1_26_70, &mut reader).unwrap(),
+            packet
+        );
+        let mut reader = Reader::new(&[0]);
+        assert_eq!(
+            ClientToServerHandshakePacket::decode_payload(ProtocolVersion::V1_26_70, &mut reader),
+            Err(CodecError::TrailingBytes(1))
+        );
+    }
+
 }
