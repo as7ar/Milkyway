@@ -1,6 +1,4 @@
-use std::ffi::{CStr, c_char};
 use std::net::SocketAddr;
-use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -21,40 +19,17 @@ fn server() -> &'static Mutex<Option<RuntimeHandle>> {
     SERVER.get_or_init(|| Mutex::new(None))
 }
 
-unsafe fn read_c_string(pointer: *const c_char) -> std::result::Result<String, ()> {
-    if pointer.is_null() {
-        return Err(());
-    }
-    unsafe { CStr::from_ptr(pointer) }
-        .to_str()
-        .map(str::to_owned)
-        .map_err(|_| ())
-}
-
 #[no_mangle]
-pub unsafe extern "C" fn milkyway_start_with_config(
-    bind_address: *const c_char,
-    identity_path: *const c_char,
+pub extern "C" fn milkyway_start_with_config(
+    port: u32,
+    bind_localhost: bool,
     allow_unauthenticated: bool,
 ) -> i32 {
-    let bind_address = match unsafe { read_c_string(bind_address) } {
-        Ok(value) => value,
-        Err(()) => return 2,
-    };
-    let identity_path = match unsafe { read_c_string(identity_path) } {
-        Ok(value) => value,
-        Err(()) => return 2,
-    };
-    let bind_address = match bind_address.parse::<SocketAddr>() {
-        Ok(value) => value,
+    let port = match u16::try_from(port) {
+        Ok(port) => port,
         Err(_) => return 2,
     };
-
-    let config = ServerConfig::from_bind_address(
-        bind_address,
-        PathBuf::from(identity_path),
-        allow_unauthenticated,
-    );
+    let config = ServerConfig::from_bind_options(port, bind_localhost, allow_unauthenticated);
     let mut state = server().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
 
     if state.as_ref().is_some_and(|handle| !handle.thread.is_finished()) {
@@ -145,7 +120,7 @@ pub extern "C" fn milkyway_is_running() -> i32 {
 }
 
 #[no_mangle]
-pub extern "C" fn milkyway_bound_port() -> u16 {
+pub extern "C" fn milkyway_bound_port() -> u32 {
     let state = server().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    state.as_ref().map(|handle| handle.local_addr.port()).unwrap_or(0)
+    state.as_ref().map(|handle| u32::from(handle.local_addr.port())).unwrap_or(0)
 }

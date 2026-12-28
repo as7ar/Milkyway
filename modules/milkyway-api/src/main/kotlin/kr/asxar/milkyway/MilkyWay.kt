@@ -1,29 +1,28 @@
 package kr.asxar.milkyway
 
-import java.lang.foreign.Arena
 import kr.asxar.milkyway.internal.MilkyWayNative
 
 data class ServerConfig(
-    val bindAddress: String,
-    val identityPath: String,
+    val port: Int = 19132,
+    val bindLocalhost: Boolean = false,
     val allowUnauthenticated: Boolean = false,
-)
+) {
+    init {
+        require(port in 1..65535) { "Port must be between 1 and 65535" }
+    }
+}
 
 object MilkyWay {
     @JvmStatic
     fun start(config: ServerConfig) {
-        Arena.ofConfined().use { arena ->
-            val bindAddress = arena.allocateFrom(config.bindAddress)
-            val identityPath = arena.allocateFrom(config.identityPath)
-            check(
-                MilkyWayNative.milkyway_start_with_config(
-                    bindAddress,
-                    identityPath,
-                    config.allowUnauthenticated,
-                ),
-                "start",
-            )
-        }
+        check(
+            MilkyWayNative.milkyway_start_with_config(
+                config.port,
+                config.bindLocalhost,
+                config.allowUnauthenticated,
+            ),
+            "start",
+        )
     }
 
     @JvmStatic
@@ -35,7 +34,7 @@ object MilkyWay {
     fun isRunning(): Boolean = MilkyWayNative.milkyway_is_running() != 0
 
     @JvmStatic
-    fun boundPort(): Int = MilkyWayNative.milkyway_bound_port().toInt()
+    fun boundPort(): Int = MilkyWayNative.milkyway_bound_port()
 
     private fun check(result: Int, operation: String) {
         check(result == 0) {
