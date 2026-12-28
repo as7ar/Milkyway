@@ -1,7 +1,10 @@
+use std::sync::Arc;
 use std::time::Duration;
 
 use mcbrs_nethernet::{NetherNetClient, NetherNetClientConfig};
-use milkyway_network::{Channel, NetworkConfig, NetworkServer, ServerInfo};
+use milkyway_network::{
+    Channel, ClientAuth, JwkSetVerifier, NetworkConfig, NetworkServer, ServerInfo,
+};
 
 #[tokio::test]
 async fn exchanges_reliable_unreliable_and_fragmented_messages() {
@@ -214,4 +217,73 @@ async fn rejects_connection_capacity_above_runtime_limit() {
         result,
         Err(milkyway_network::NetworkError::InvalidConfiguration(_))
     ));
+}
+
+#[tokio::test]
+async fn rejects_clients_without_a_valid_identity_assertion() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut config = NetworkConfig::new(
+        "127.0.0.1:0".parse().unwrap(),
+        ServerInfo::default(),
+    );
+    config.identity_path = directory.path().join("server_identity_key.pem");
+    config.transport.include_loopback_candidates = true;
+    config.transport.client_auth =
+        ClientAuth::Required(Arc::new(JwkSetVerifier::new()));
+
+    let mut server = NetworkServer::bind(config).await.unwrap();
+    let client = NetherNetClient::new(NetherNetClientConfig {
+        udp_bind_addrs: vec!["127.0.0.1:0".parse().unwrap()],
+        include_loopback_candidates: true,
+        ..Default::default()
+    })
+    .unwrap();
+
+    let url = format!("http://{}", server.local_addr());
+    let result = tokio::time::timeout(
+        Duration::from_secs(15),
+        client.connect(&url, "milkyway-missing-identity"),
+    )
+    .await
+    .unwrap();
+
+    assert!(result.is_err());
+    assert!(
+        tokio::time::timeout(Duration::from_millis(500), server.accept())
+            .await
+            .is_err(),
+        "an unauthenticated offer must not produce an accepted session"
+    );
+
+    server.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn shutdown_stops_the_signaling_listener() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut config = NetworkConfig::new(
+        "127.0.0.1:0".parse().unwrap(),
+        ServerInfo::default(),
+    );
+    config.identity_path = directory.path().join("server_identity_key.pem");
+    config.allow_unauthenticated = true;
+
+    let server = NetworkServer::bind(config).await.unwrap();
+    let addr = server.local_addr();
+
+    server.shutdown().await.unwrap();
+
+    tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            match tokio::net::TcpStream::connect(addr).await {
+                Ok(stream) => {
+                    drop(stream);
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                Err(_) => break,
+            }
+        }
+    })
+    .await
+    .unwrap();
 }

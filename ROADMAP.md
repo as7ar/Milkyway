@@ -68,7 +68,7 @@ Implementation order:
 6. [x] Verify local WebRTC ICE connectivity and DTLS/SCTP through a MilkyWay-owned integration test.
 7. [x] Negotiate and verify the ReliableDataChannel and UnreliableDataChannel channels.
 8. [x] Delegate NetherNet framing, fragmentation, and reassembly to the selected transport; keep the Bedrock protocol layer above transport payloads.
-9. [ ] Implement connection timeout, disconnect, cancellation, and cleanup behavior.
+9. [ ] Complete timeout, disconnect, cancellation, and cleanup verification; connection-cap recovery, failed-auth rejection, and signaling shutdown are now covered by integration tests.
 10. [x] Delegate bounded per-connection queues, byte budgets, and message-size limits to the selected transport; expose its resource configuration.
 11. [ ] Add transport-level integration tests and diagnostics.
 
