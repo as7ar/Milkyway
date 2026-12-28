@@ -18,8 +18,8 @@ object MilkyWay {
         check(
             MilkyWayNative.milkyway_start_with_config(
                 config.port,
-                config.bindLocalhost,
-                config.allowUnauthenticated,
+                if (config.bindLocalhost) 1 else 0,
+                if (config.allowUnauthenticated) 1 else 0,
             ),
             "start",
         )

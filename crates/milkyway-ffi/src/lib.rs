@@ -22,14 +22,14 @@ fn server() -> &'static Mutex<Option<RuntimeHandle>> {
 #[no_mangle]
 pub extern "C" fn milkyway_start_with_config(
     port: u32,
-    bind_localhost: bool,
-    allow_unauthenticated: bool,
+    bind_localhost: u32,
+    allow_unauthenticated: u32,
 ) -> i32 {
     let port = match u16::try_from(port) {
         Ok(port) => port,
         Err(_) => return 2,
     };
-    let config = ServerConfig::from_bind_options(port, bind_localhost, allow_unauthenticated);
+    let config = ServerConfig::from_bind_options(port, bind_localhost != 0, allow_unauthenticated != 0);
     let mut state = server().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
 
     if state.as_ref().is_some_and(|handle| !handle.thread.is_finished()) {
