@@ -80,6 +80,12 @@ impl NetworkServer {
             ));
         }
 
+        if config.max_connections > Semaphore::MAX_PERMITS {
+            return Err(NetworkError::InvalidConfiguration(
+                "max_connections exceeds the Tokio semaphore capacity limit",
+            ));
+        }
+
         if !config.allow_unauthenticated
             && !matches!(&config.transport.client_auth, ClientAuth::Required(_))
         {

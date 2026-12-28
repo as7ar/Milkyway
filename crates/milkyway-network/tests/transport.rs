@@ -77,7 +77,6 @@ async fn exchanges_reliable_unreliable_and_fragmented_messages() {
 
 #[tokio::test]
 async fn rejects_connections_without_required_client_authentication() {
-    let directory = tempfile::tempdir().unwrap();
     let config = NetworkConfig::new(
         "127.0.0.1:0".parse().unwrap(),
         ServerInfo::default(),
@@ -199,4 +198,20 @@ async fn enforces_connection_cap_and_recovers_capacity_after_disconnect() {
     third_client_connection.close().await;
     third_server_connection.close().await;
     server.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn rejects_connection_capacity_above_runtime_limit() {
+    let mut config = NetworkConfig::new(
+        "127.0.0.1:0".parse().unwrap(),
+        ServerInfo::default(),
+    );
+    config.max_connections = usize::MAX;
+
+    let result = NetworkServer::bind(config).await;
+
+    assert!(matches!(
+        result,
+        Err(milkyway_network::NetworkError::InvalidConfiguration(_))
+    ));
 }
