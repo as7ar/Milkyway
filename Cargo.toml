@@ -1,0 +1,12 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/milkyway",
+    "crates/milkyway-api",
+    "crates/milkyway-entity",
+    "crates/milkyway-ffi",
+    "crates/milkyway-protocol",
+    "crates/milkyway-scheduler",
+    "crates/milkyway-world",
+]
+
