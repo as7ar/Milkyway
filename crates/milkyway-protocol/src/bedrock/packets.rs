@@ -780,4 +780,63 @@ mod tests {
         );
     }
 
+
+    #[test]
+    fn disconnect_packet_encodes_reason_and_conditional_messages() {
+        let packet = DisconnectPacket {
+            reason: 46,
+            hide_disconnect_reason: false,
+            messages: Some(DisconnectMessages {
+                message: "bad".to_owned(),
+                filtered_message: String::new(),
+            }),
+        };
+        let mut writer = Writer::default();
+        packet.encode_payload(ProtocolVersion::V1_26_60, &mut writer).unwrap();
+        assert_eq!(writer.as_slice(), &[0x5c, 0, 3, b'b', b'a', b'd', 0]);
+
+        let mut reader = Reader::new(writer.as_slice());
+        assert_eq!(
+            DisconnectPacket::decode_payload(ProtocolVersion::V1_26_60, &mut reader).unwrap(),
+            packet
+        );
+
+        let hidden = DisconnectPacket {
+            reason: 0,
+            hide_disconnect_reason: true,
+            messages: None,
+        };
+        let mut writer = Writer::default();
+        hidden.encode_payload(ProtocolVersion::V1_26_70, &mut writer).unwrap();
+        assert_eq!(writer.as_slice(), &[0, 1]);
+    }
+
+    #[test]
+    fn disconnect_packet_rejects_inconsistent_conditional_fields() {
+        let packet = DisconnectPacket {
+            reason: 46,
+            hide_disconnect_reason: false,
+            messages: None,
+        };
+        let mut writer = Writer::default();
+        assert!(matches!(
+            packet.encode_payload(ProtocolVersion::V1_26_60, &mut writer),
+            Err(CodecError::InvalidPacketFields(_))
+        ));
+        assert!(writer.is_empty());
+
+        let packet = DisconnectPacket {
+            reason: 46,
+            hide_disconnect_reason: true,
+            messages: Some(DisconnectMessages {
+                message: "hidden".to_owned(),
+                filtered_message: String::new(),
+            }),
+        };
+        assert!(matches!(
+            packet.encode_payload(ProtocolVersion::V1_26_60, &mut writer),
+            Err(CodecError::InvalidPacketFields(_))
+        ));
+    }
+
 }
