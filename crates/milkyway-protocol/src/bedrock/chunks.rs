@@ -171,7 +171,7 @@ mod tests {
             chunk_z: 24,
             dimension: -1,
             sub_chunk_count: 2,
-            client_sub_chunk_limit: Some(-1),
+            client_sub_chunk_limit: None,
             cache_enabled: false,
             cache_metadata: Vec::new(),
             serialized_chunk_data: vec![0, 1, 2, 3, 0xff],
