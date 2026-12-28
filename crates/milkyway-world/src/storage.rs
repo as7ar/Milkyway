@@ -7,7 +7,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::Mutex;
 
 use super::{
-    BlockStateId, BlockStorage, ChunkColumn, ChunkPos, SubChunk, MAX_BLOCK_PALETTE_ENTRIES,
+    BlockPos, BlockStateId, BlockStorage, ChunkColumn, ChunkPos, SubChunk,
+    MAX_BLOCK_PALETTE_ENTRIES,
 };
 
 pub const DEFAULT_MAX_CHUNK_FILE_BYTES: usize = 2 * 1024 * 1024;
