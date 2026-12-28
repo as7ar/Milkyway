@@ -316,6 +316,8 @@ pub enum ChunkSerializationError {
     MissingRuntimeId(BlockStateId),
     #[error("sub-chunk serialization exceeded its size limit")]
     SizeLimitExceeded,
+    #[error("block runtime ID {0} cannot be encoded as a signed Bedrock varint")]
+    RuntimeIdOutOfRange(u32),
     #[error(transparent)]
     World(#[from] WorldError),
 }
@@ -377,10 +379,11 @@ impl SubChunk {
 
         let mut runtime_palette = Vec::with_capacity(palette.len());
         for state in palette {
-            runtime_palette.push(
-                resolve_runtime_id(state)
-                    .ok_or(ChunkSerializationError::MissingRuntimeId(state))?,
-            );
+            let runtime_id = resolve_runtime_id(state)
+                .ok_or(ChunkSerializationError::MissingRuntimeId(state))?;
+            let runtime_id = i32::try_from(runtime_id)
+                .map_err(|_| ChunkSerializationError::RuntimeIdOutOfRange(runtime_id))?;
+            runtime_palette.push(runtime_id);
         }
 
         let bits_per_index = network_bits_for_palette(runtime_palette.len());
@@ -405,11 +408,11 @@ impl SubChunk {
                 }
                 output.extend_from_slice(&word.to_le_bytes());
             }
-            write_var_u32(&mut output, runtime_palette.len() as u32);
+            write_var_i32(&mut output, runtime_palette.len() as i32);
         }
 
         for runtime_id in runtime_palette {
-            write_var_u32(&mut output, runtime_id);
+            write_var_i32(&mut output, runtime_id);
         }
 
         if output.len() > MAX_NETWORK_SUB_CHUNK_BYTES {
@@ -464,12 +467,16 @@ fn network_bits_for_palette(palette_len: usize) -> u8 {
     }
 }
 
-fn write_var_u32(output: &mut Vec<u8>, mut value: u32) {
-    while value >= 0x80 {
-        output.push((value as u8) | 0x80);
-        value >>= 7;
+fn write_var_i32(output: &mut Vec<u8>, value: i32) {
+    let mut encoded = (value as u32) << 1;
+    if value < 0 {
+        encoded = !encoded;
     }
-    output.push(value as u8);
+    while encoded >= 0x80 {
+        output.push((encoded as u8) | 0x80);
+        encoded >>= 7;
+    }
+    output.push(encoded as u8);
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -786,8 +793,8 @@ mod tests {
         let word_offset = 4 + 9 * 4;
         let word = u32::from_le_bytes(bytes[word_offset..word_offset + 4].try_into().unwrap());
         assert_eq!(word, 1 << 18);
-        assert_eq!(bytes.len(), 519);
-        assert_eq!(&bytes[516..], &[2, 0, 99]);
+        assert_eq!(bytes.len(), 520);
+        assert_eq!(&bytes[516..], &[4, 0, 0xC6, 0x01]);
     }
 
     #[test]
