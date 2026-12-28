@@ -449,6 +449,42 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn world_loads_and_saves_chunks_through_bounded_storage() {
+        let root = test_directory();
+        let storage = WorldStorage::new(&root);
+        let source = super::super::World::new(super::super::WorldSettings::default()).unwrap();
+        let position = ChunkPos::new(-2, 3);
+        source
+            .set_block(BlockPos::new(-17, -1, 49), BlockStateId(77))
+            .await
+            .unwrap();
+        assert!(source.save_chunk(&storage, position).await.unwrap());
+
+        let loaded_world = super::super::World::new(super::super::WorldSettings::default()).unwrap();
+        let loaded = loaded_world.load_chunk(&storage, position).await.unwrap();
+        assert_eq!(
+            loaded
+                .read()
+                .await
+                .get_block(15, -1, 1)
+                .unwrap(),
+            BlockStateId(77)
+        );
+        assert_eq!(loaded_world.chunk_count().await, 1);
+
+        let missing = loaded_world
+            .load_chunk(&storage, ChunkPos::new(9, 9))
+            .await
+            .unwrap();
+        assert_eq!(
+            missing.read().await.position(),
+            ChunkPos::new(9, 9)
+        );
+        assert_eq!(loaded_world.chunk_count().await, 2);
+        tokio::fs::remove_dir_all(root).await.unwrap();
+    }
+
+    #[tokio::test]
     async fn rejects_corrupted_chunk_checksums_and_wrong_file_positions() {
         let root = test_directory();
         let storage = WorldStorage::new(&root);

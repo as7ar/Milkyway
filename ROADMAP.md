@@ -146,7 +146,7 @@ Implement in milkyway-world and milkyway-entity, integrating through the engine 
 
 - [x] Define validated world settings, dimensions, block/chunk coordinates, chunk columns, sub-chunks, and bounded paletted block-state storage.
 - [ ] Implement chunk serialization for the target Bedrock protocol.
-- [ ] Implement world storage and asynchronous chunk loading.
+- [x] Implement versioned, checksum-validated chunk persistence with atomic writes, bounded async reads, and world-integrated async load/save.
 - [ ] Implement deterministic basic terrain generation.
 - [x] Define entity IDs, bounded entity registry, lifecycle transitions, transforms, and validated attributes.
 - [ ] Implement player spawn, movement, and basic collision.

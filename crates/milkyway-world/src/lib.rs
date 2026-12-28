@@ -441,6 +441,14 @@ impl ChunkColumn {
     }
 }
 
+#[derive(Debug, thiserror::Error)]
+pub enum WorldLoadError {
+    #[error(transparent)]
+    World(#[from] WorldError),
+    #[error(transparent)]
+    Storage(#[from] StorageError),
+}
+
 #[derive(Debug, Clone)]
 pub struct World {
     settings: Arc<WorldSettings>,
@@ -489,6 +497,46 @@ impl World {
         let chunk = Arc::new(RwLock::new(ChunkColumn::new(position)));
         chunks.insert(position, chunk.clone());
         Ok(chunk)
+    }
+
+    pub async fn load_chunk(
+        &self,
+        storage: &WorldStorage,
+        position: ChunkPos,
+    ) -> Result<Arc<RwLock<ChunkColumn>>, WorldLoadError> {
+        if let Some(chunk) = self.get_chunk(position).await {
+            return Ok(chunk);
+        }
+
+        let loaded = storage.load_chunk(position).await?;
+        let chunk = Arc::new(RwLock::new(
+            loaded.unwrap_or_else(|| ChunkColumn::new(position)),
+        ));
+        let mut chunks = self.chunks.write().await;
+        if let Some(existing) = chunks.get(&position) {
+            return Ok(existing.clone());
+        }
+        if chunks.len() >= self.settings.max_loaded_chunks {
+            return Err(WorldError::ChunkLimitExceeded {
+                limit: self.settings.max_loaded_chunks,
+            }
+            .into());
+        }
+        chunks.insert(position, chunk.clone());
+        Ok(chunk)
+    }
+
+    pub async fn save_chunk(
+        &self,
+        storage: &WorldStorage,
+        position: ChunkPos,
+    ) -> Result<bool, StorageError> {
+        let Some(chunk) = self.get_chunk(position).await else {
+            return Ok(false);
+        };
+        let snapshot = chunk.read().await.clone();
+        storage.save_chunk(&snapshot).await?;
+        Ok(true)
     }
 
     pub async fn get_block(&self, position: BlockPos) -> Result<BlockStateId, WorldError> {
