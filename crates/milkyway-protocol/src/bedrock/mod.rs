@@ -3,6 +3,7 @@ mod compression;
 mod binary;
 mod packet;
 mod packets;
+mod start_game;
 mod resource_packs;
 mod chunks;
 mod version;
@@ -10,6 +11,7 @@ mod version;
 pub use batch::{BatchError, BedrockBatch, BedrockPacket, MAX_BATCH_PACKETS, MAX_BATCH_SIZE};
 pub use compression::{BatchCompression, CompressionError, CompressionMode};
 pub use chunks::{LevelChunkPacket, MAX_LEVEL_CHUNK_DATA_SIZE, MAX_LEVEL_CHUNK_SUB_CHUNKS};
+pub use start_game::{GameRule, GameRuleValue, LevelSettings, NetworkPermissions, PlayerMovementSettings, ServerTelemetryData, SpawnPosition, StartGamePacket, MAX_START_GAME_EXPERIMENTS, MAX_START_GAME_GAME_RULES};
 pub use resource_packs::{ExperimentToggle, PackIdVersion, ResourcePackClientResponse, ResourcePackClientResponsePacket, ResourcePackInfo, ResourcePackStackEntry, ResourcePackStackPacket, ResourcePacksInfoPacket, MAX_RESOURCE_PACKS};
 pub use packets::{ClientToServerHandshakePacket, DisconnectMessages, DisconnectPacket, LoginAuthenticationType, LoginIdentityEnvelope, LoginPacket, LoginTokens, NetworkSettingsPacket, PacketCompressionAlgorithm, PlayStatus, PlayStatusPacket, RequestNetworkSettingsPacket, ServerToClientHandshakePacket, SctpRecoveryProfile, MAX_HANDSHAKE_TOKEN_SIZE, MAX_LOGIN_TOKENS_SIZE};
 pub use packet::{

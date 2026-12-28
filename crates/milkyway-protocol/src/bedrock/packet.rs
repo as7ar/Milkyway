@@ -12,6 +12,7 @@ pub const RESOURCE_PACKS_INFO_PACKET_ID: u32 = 6;
 pub const RESOURCE_PACK_STACK_PACKET_ID: u32 = 7;
 pub const RESOURCE_PACK_CLIENT_RESPONSE_PACKET_ID: u32 = 8;
 pub const LEVEL_CHUNK_PACKET_ID: u32 = 58;
+pub const START_GAME_PACKET_ID: u32 = 11;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PacketDirection {
@@ -36,6 +37,13 @@ impl PacketDescriptor {
 }
 
 const PACKET_DESCRIPTORS: &[PacketDescriptor] = &[
+    PacketDescriptor {
+        id: START_GAME_PACKET_ID,
+        name: "StartGame",
+        direction: PacketDirection::ServerToClient,
+        first_protocol: ProtocolVersion::V1_26_60,
+        last_protocol: ProtocolVersion::V1_26_70,
+    },
     PacketDescriptor {
         id: LEVEL_CHUNK_PACKET_ID,
         name: "LevelChunk",
@@ -161,7 +169,7 @@ mod tests {
             assert_eq!(request.direction, PacketDirection::ClientToServer);
             assert_eq!(settings.id, NETWORK_SETTINGS_PACKET_ID);
             assert_eq!(settings.direction, PacketDirection::ServerToClient);
-            assert_eq!(registry.packets().count(), 11);
+            assert_eq!(registry.packets().count(), 12);
         }
     }
 
