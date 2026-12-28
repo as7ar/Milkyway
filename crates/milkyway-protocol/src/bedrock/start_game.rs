@@ -29,7 +29,7 @@ pub struct GameRule {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ExperimentToggle {
+pub struct LevelExperimentToggle {
     pub name: String,
     pub enabled: bool,
 }
@@ -64,7 +64,7 @@ pub struct LevelSettings {
     pub commands_enabled: bool,
     pub texture_packs_required: bool,
     pub game_rules: Vec<GameRule>,
-    pub experiments: Vec<ExperimentToggle>,
+    pub experiments: Vec<LevelExperimentToggle>,
     pub experiments_ever_toggled: bool,
     pub bonus_chest_enabled: bool,
     pub start_with_map_enabled: bool,
@@ -410,22 +410,22 @@ fn encode_level_settings(settings: &LevelSettings, writer: &mut Writer) -> Resul
     for rule in &settings.game_rules {
         writer.write_string(&rule.name)?;
         writer.write_bool(rule.can_be_modified)?;
-        match rule.value {
+        match &rule.value {
             GameRuleValue::Null => writer.write_var_u32(0)?,
             GameRuleValue::Bool(value) => {
                 writer.write_var_u32(1)?;
-                writer.write_bool(value)?;
+                writer.write_bool(*value)?;
             }
             GameRuleValue::Int(value) => {
                 writer.write_var_u32(2)?;
-                writer.write_i32_le(value)?;
+                writer.write_i32_le(*value)?;
             }
             GameRuleValue::Float(value) => {
                 if !value.is_finite() {
                     return Err(CodecError::InvalidPacketFields("game rule float must be finite"));
                 }
                 writer.write_var_u32(3)?;
-                writer.write_f32_le(value)?;
+                writer.write_f32_le(*value)?;
             }
         }
     }
@@ -531,7 +531,7 @@ fn decode_level_settings(reader: &mut Reader<'_>) -> Result<LevelSettings> {
     }
     let mut experiments = Vec::with_capacity(experiment_count);
     for _ in 0..experiment_count {
-        experiments.push(ExperimentToggle {
+        experiments.push(LevelExperimentToggle {
             name: reader.read_string()?,
             enabled: reader.read_bool()?,
         });
@@ -726,7 +726,7 @@ mod tests {
                         value: GameRuleValue::Int(3),
                     },
                 ],
-                experiments: vec![ExperimentToggle {
+                experiments: vec![LevelExperimentToggle {
                     name: "test".to_owned(),
                     enabled: true,
                 }],
@@ -766,7 +766,7 @@ mod tests {
     fn start_game_bounds_experiments_and_game_rules_before_writing() {
         let mut packet = StartGamePacket::default();
         packet.settings.experiments = vec![
-            ExperimentToggle {
+            LevelExperimentToggle {
                 name: "test".to_owned(),
                 enabled: true,
             };
