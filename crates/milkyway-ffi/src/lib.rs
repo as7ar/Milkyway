@@ -3,6 +3,7 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock, mpsc};
 use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 use milkyway::{ServerConfig, ServerRuntime};
 use tokio::runtime::Builder;
@@ -95,7 +96,7 @@ pub unsafe extern "C" fn milkyway_start_with_config(
         Err(_) => return 3,
     };
 
-    match ready_rx.recv() {
+    match ready_rx.recv_timeout(Duration::from_secs(15)) {
         Ok(Ok(local_addr)) => {
             *state = Some(RuntimeHandle {
                 shutdown,
@@ -104,8 +105,13 @@ pub unsafe extern "C" fn milkyway_start_with_config(
             });
             0
         }
-        _ => {
+        Ok(Err(_)) | Err(mpsc::RecvTimeoutError::Disconnected) => {
             let _ = thread.join();
+            3
+        }
+        Err(mpsc::RecvTimeoutError::Timeout) => {
+            let _ = shutdown.send(true);
+            drop(thread);
             3
         }
     }
