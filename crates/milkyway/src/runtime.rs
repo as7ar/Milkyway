@@ -997,7 +997,8 @@ fn log_session_result(joined: std::result::Result<Result<()>, JoinError>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mcbrs_nethernet::{NetherNetClient, NetherNetClientConfig, ServerInfo};
+    use mcbrs_nethernet::{ClientCredentials, JwkSetVerifier, NetherNetClient, NetherNetClientConfig, ServerInfo};
+    use mcbrs_nethernet::identity::jose::{SigningKey, sign_jwt, unix_now};
     use std::net::SocketAddr;
     use tempfile::tempdir;
     use tokio::time::timeout;
@@ -1015,6 +1016,29 @@ mod tests {
 
     async fn connect(addr: SocketAddr, name: &str) -> mcbrs_nethernet::NetherNetConnection {
         let client = NetherNetClient::new(NetherNetClientConfig {
+            udp_bind_addrs: vec!["127.0.0.1:0".parse().unwrap()],
+            include_loopback_candidates: true,
+            ..Default::default()
+        })
+        .unwrap();
+        let url = format!("http://{addr}");
+        let (connection, _) = timeout(
+            Duration::from_secs(15),
+            client.connect(&url, name),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        connection
+    }
+
+    async fn connect_authenticated(
+        addr: SocketAddr,
+        name: &str,
+        credentials: ClientCredentials,
+    ) -> mcbrs_nethernet::NetherNetConnection {
+        let client = NetherNetClient::new(NetherNetClientConfig {
+            credentials: Some(credentials),
             udp_bind_addrs: vec!["127.0.0.1:0".parse().unwrap()],
             include_loopback_candidates: true,
             ..Default::default()
@@ -1113,6 +1137,195 @@ mod tests {
         assert_eq!(
             disconnect.messages.unwrap().message,
             "Client identity is not verified."
+        );
+
+        client.close().await;
+        shutdown.send(true).unwrap();
+        timeout(Duration::from_secs(5), task)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn completes_authenticated_login_and_empty_resource_pack_negotiation() {
+        let directory = tempdir().unwrap();
+        let auth_key = SigningKey::generate();
+        let client_key = SigningKey::generate();
+        let claims = serde_json::json!({
+            "xid": "2535400000000042",
+            "xname": "MilkyWayTest",
+            "cpk": client_key.verifying_key().to_jwk(),
+            "exp": unix_now() + 3600,
+        });
+        let game_server_token = sign_jwt(&auth_key, &claims);
+        let credentials = ClientCredentials::new(
+            MOJANG_ISSUER.trim_end_matches('/'),
+            game_server_token.clone(),
+            client_key.clone(),
+        );
+
+        let mut config = ServerConfig::new(network_config(
+            directory.path().join("server_identity_key.pem"),
+        ));
+        config.compression_threshold = 1;
+        config.network.transport.client_auth = ClientAuth::Required(Arc::new(
+            JwkSetVerifier::new().with_key(None, auth_key.verifying_key()),
+        ));
+        let runtime = ServerRuntime::bind(config).await.unwrap();
+        let addr = runtime.local_addr();
+        let (shutdown, shutdown_rx) = watch::channel(false);
+        let task = tokio::spawn(runtime.run(shutdown_rx));
+        let client = connect_authenticated(addr, "milkyway-authenticated-login", credentials).await;
+
+        let version = ProtocolVersion::V1_26_60;
+        let request = encode_packet(
+            &RequestNetworkSettingsPacket {
+                client_network_version: version.number() as i32,
+            },
+            version,
+        )
+        .unwrap();
+        client.send(&request).await.unwrap();
+
+        let settings_message = timeout(Duration::from_secs(5), client.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let settings_batch = BedrockBatch::decode(&settings_message.payload).unwrap();
+        assert_eq!(settings_batch.packets()[0].id, NetworkSettingsPacket::ID as u16);
+
+        let compression =
+            BatchCompression::negotiated(PacketCompressionAlgorithm::Zlib, 1);
+        let client_data_token = sign_jwt(
+            &client_key,
+            &serde_json::json!({ "exp": unix_now() + 3600 }),
+        );
+        let identity_envelope = serde_json::json!({
+            "AuthenticationType": 0,
+            "Token": game_server_token,
+            "Certificate": serde_json::json!({ "chain": [] }).to_string(),
+        });
+        let login = LoginPacket {
+            client_network_version: version.number() as i32,
+            tokens: milkyway_protocol::bedrock::LoginTokens {
+                identity: identity_envelope.to_string(),
+                client: client_data_token,
+            },
+        };
+        let login_batch = encode_packet(&login, version).unwrap();
+        client.send(&compression.encode(&login_batch).unwrap()).await.unwrap();
+
+        let handshake_message = timeout(Duration::from_secs(5), client.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let handshake_batch = BedrockBatch::decode(
+            &compression.decode(&handshake_message.payload).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            handshake_batch.packets()[0].id,
+            ServerToClientHandshakePacket::ID as u16
+        );
+        let mut reader = Reader::new(&handshake_batch.packets()[0].payload);
+        let handshake =
+            ServerToClientHandshakePacket::decode_payload(version, &mut reader).unwrap();
+        assert!(!handshake.token.is_empty());
+
+        let client_handshake = encode_packet(&ClientToServerHandshakePacket, version).unwrap();
+        client
+            .send(&compression.encode(&client_handshake).unwrap())
+            .await
+            .unwrap();
+
+        let login_success_message = timeout(Duration::from_secs(5), client.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let login_success_batch = BedrockBatch::decode(
+            &compression.decode(&login_success_message.payload).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(login_success_batch.packets()[0].id, PlayStatusPacket::ID as u16);
+        let mut reader = Reader::new(&login_success_batch.packets()[0].payload);
+        assert_eq!(
+            PlayStatusPacket::decode_payload(version, &mut reader).unwrap().status,
+            PlayStatus::LoginSuccess
+        );
+
+        let resource_info_message = timeout(Duration::from_secs(5), client.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let resource_info_batch = BedrockBatch::decode(
+            &compression.decode(&resource_info_message.payload).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            resource_info_batch.packets()[0].id,
+            ResourcePacksInfoPacket::ID as u16
+        );
+        let mut reader = Reader::new(&resource_info_batch.packets()[0].payload);
+        assert!(ResourcePacksInfoPacket::decode_payload(version, &mut reader)
+            .unwrap()
+            .resource_packs
+            .is_empty());
+
+        let downloading_finished = encode_packet(
+            &ResourcePackClientResponsePacket {
+                response: ResourcePackClientResponse::DownloadingFinished,
+            },
+            version,
+        )
+        .unwrap();
+        client
+            .send(&compression.encode(&downloading_finished).unwrap())
+            .await
+            .unwrap();
+
+        let stack_message = timeout(Duration::from_secs(5), client.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let stack_batch = BedrockBatch::decode(
+            &compression.decode(&stack_message.payload).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(stack_batch.packets()[0].id, ResourcePackStackPacket::ID as u16);
+        let mut reader = Reader::new(&stack_batch.packets()[0].payload);
+        let stack = ResourcePackStackPacket::decode_payload(version, &mut reader).unwrap();
+        assert!(stack.texture_packs.is_empty());
+        assert_eq!(stack.base_game_version, version.game_version());
+
+        let stack_finished = encode_packet(
+            &ResourcePackClientResponsePacket {
+                response: ResourcePackClientResponse::ResourcePackStackFinished,
+            },
+            version,
+        )
+        .unwrap();
+        client
+            .send(&compression.encode(&stack_finished).unwrap())
+            .await
+            .unwrap();
+
+        let disconnect_message = timeout(Duration::from_secs(5), client.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let disconnect_batch = BedrockBatch::decode(
+            &compression.decode(&disconnect_message.payload).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(disconnect_batch.packets()[0].id, DisconnectPacket::ID as u16);
+        let mut reader = Reader::new(&disconnect_batch.packets()[0].payload);
+        let disconnect = DisconnectPacket::decode_payload(version, &mut reader).unwrap();
+        assert_eq!(disconnect.reason, 46);
+        assert_eq!(
+            disconnect.messages.unwrap().message,
+            "Authentication and resource pack negotiation succeeded, but world initialization is not implemented yet."
         );
 
         client.close().await;
