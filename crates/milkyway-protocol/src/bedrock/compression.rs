@@ -312,7 +312,7 @@ mod tests {
         assert!(matches!(codec.encode(b"more than eight"), Err(CompressionError::BatchTooLarge { .. })));
 
         let large = BatchCompression::negotiated(PacketCompressionAlgorithm::Zlib, 1)
-            .encode(b"a payload larger than eight bytes")
+            .encode(b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
             .unwrap();
         assert!(matches!(codec.decode(&large), Err(CompressionError::DecompressedBatchTooLarge { .. })));
     }
