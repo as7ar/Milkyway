@@ -101,6 +101,16 @@ impl<'a> Reader<'a> {
     pub fn read_i64_le(&mut self) -> Result<i64> { Ok(i64::from_le_bytes(self.read_slice(8)?.try_into().unwrap())) }
     pub fn read_f32_le(&mut self) -> Result<f32> { Ok(f32::from_bits(self.read_u32_le()?)) }
     pub fn read_f64_le(&mut self) -> Result<f64> { Ok(f64::from_bits(self.read_u64_le()?)) }
+    pub fn read_mce_uuid(&mut self) -> Result<[u8; 16]> {
+        let wire = self.read_slice(16)?;
+        let mut uuid = [0u8; 16];
+        for index in 0..8 {
+            uuid[index] = wire[7 - index];
+            uuid[index + 8] = wire[15 - index];
+        }
+        Ok(uuid)
+    }
+
     pub fn read_uuid(&mut self) -> Result<[u8; 16]> { Ok(self.read_slice(16)?.try_into().unwrap()) }
 
     pub fn read_var_u32(&mut self) -> Result<u32> {
@@ -211,6 +221,15 @@ impl Writer {
     pub fn write_i64_le(&mut self, value: i64) -> Result<()> { self.write_slice(&value.to_le_bytes()) }
     pub fn write_f32_le(&mut self, value: f32) -> Result<()> { self.write_u32_le(value.to_bits()) }
     pub fn write_f64_le(&mut self, value: f64) -> Result<()> { self.write_u64_le(value.to_bits()) }
+    pub fn write_mce_uuid(&mut self, value: &[u8; 16]) -> Result<()> {
+        let mut wire = [0u8; 16];
+        for index in 0..8 {
+            wire[index] = value[7 - index];
+            wire[index + 8] = value[15 - index];
+        }
+        self.write_slice(&wire)
+    }
+
     pub fn write_uuid(&mut self, value: &[u8; 16]) -> Result<()> { self.write_slice(value) }
 
     pub fn write_var_u32(&mut self, mut value: u32) -> Result<()> {

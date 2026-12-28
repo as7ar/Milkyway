@@ -16,13 +16,13 @@ pub struct PackIdVersion {
 
 impl PackIdVersion {
     fn encode(&self, writer: &mut Writer) -> Result<()> {
-        writer.write_uuid(&self.uuid)?;
+        writer.write_mce_uuid(&self.uuid)?;
         writer.write_string(&self.version)
     }
 
     fn decode(reader: &mut Reader<'_>) -> Result<Self> {
         Ok(Self {
-            uuid: reader.read_uuid()?,
+            uuid: reader.read_mce_uuid()?,
             version: reader.read_string()?,
         })
     }
@@ -393,7 +393,7 @@ mod tests {
         packet.world_template.version = "1.0.0".to_owned();
         packet.resource_packs.push(ResourcePackInfo {
             id_version: PackIdVersion {
-                uuid: [0xAB; 16],
+                uuid: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
                 version: "2.1.0".to_owned(),
             },
             size: 0x0102030405060708,

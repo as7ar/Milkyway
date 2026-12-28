@@ -263,7 +263,7 @@ impl BedrockPacketCodec for StartGamePacket {
         writer.write_string(&self.server_version)?;
         writer.write_slice(EMPTY_PLAYER_PROPERTY_NBT)?;
         writer.write_u64_le(self.server_block_type_registry_checksum)?;
-        writer.write_uuid(&self.world_template_id)?;
+        writer.write_mce_uuid(&self.world_template_id)?;
         writer.write_bool(self.server_enabled_client_side_generation)?;
         writer.write_bool(self.block_network_ids_are_hashes)?;
         writer.write_bool(self.network_permissions.server_auth_sound_enabled)?;
@@ -313,7 +313,7 @@ impl BedrockPacketCodec for StartGamePacket {
             ));
         }
         let server_block_type_registry_checksum = reader.read_u64_le()?;
-        let world_template_id = reader.read_uuid()?;
+        let world_template_id = reader.read_mce_uuid()?;
         let server_enabled_client_side_generation = reader.read_bool()?;
         let block_network_ids_are_hashes = reader.read_bool()?;
         let network_permissions = NetworkPermissions {
@@ -736,6 +736,7 @@ mod tests {
             level_name: "MilkyWay Test".to_owned(),
             multiplayer_correlation_id: "00000000-0000-0000-0000-000000000001".to_owned(),
             server_version: "MilkyWay/0.1.0".to_owned(),
+            world_template_id: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
             ..StartGamePacket::default()
         };
 
