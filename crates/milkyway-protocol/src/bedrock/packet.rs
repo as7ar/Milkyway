@@ -3,6 +3,8 @@ use super::version::ProtocolVersion;
 
 pub const REQUEST_NETWORK_SETTINGS_PACKET_ID: u32 = 193;
 pub const NETWORK_SETTINGS_PACKET_ID: u32 = 143;
+pub const LOGIN_PACKET_ID: u32 = 1;
+pub const PLAY_STATUS_PACKET_ID: u32 = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PacketDirection {
@@ -27,6 +29,20 @@ impl PacketDescriptor {
 }
 
 const PACKET_DESCRIPTORS: &[PacketDescriptor] = &[
+    PacketDescriptor {
+        id: LOGIN_PACKET_ID,
+        name: "Login",
+        direction: PacketDirection::ClientToServer,
+        first_protocol: ProtocolVersion::V1_26_60,
+        last_protocol: ProtocolVersion::V1_26_70,
+    },
+    PacketDescriptor {
+        id: PLAY_STATUS_PACKET_ID,
+        name: "PlayStatus",
+        direction: PacketDirection::ServerToClient,
+        first_protocol: ProtocolVersion::V1_26_60,
+        last_protocol: ProtocolVersion::V1_26_70,
+    },
     PacketDescriptor {
         id: REQUEST_NETWORK_SETTINGS_PACKET_ID,
         name: "RequestNetworkSettings",
@@ -89,7 +105,7 @@ mod tests {
             assert_eq!(request.direction, PacketDirection::ClientToServer);
             assert_eq!(settings.id, NETWORK_SETTINGS_PACKET_ID);
             assert_eq!(settings.direction, PacketDirection::ServerToClient);
-            assert_eq!(registry.packets().count(), 2);
+            assert_eq!(registry.packets().count(), 4);
         }
     }
 

@@ -7,7 +7,7 @@ mod version;
 
 pub use batch::{BatchError, BedrockBatch, BedrockPacket, MAX_BATCH_PACKETS, MAX_BATCH_SIZE};
 pub use compression::{BatchCompression, CompressionError, CompressionMode};
-pub use packets::{NetworkSettingsPacket, PacketCompressionAlgorithm, RequestNetworkSettingsPacket, SctpRecoveryProfile};
+pub use packets::{LoginPacket, NetworkSettingsPacket, PacketCompressionAlgorithm, PlayStatus, PlayStatusPacket, RequestNetworkSettingsPacket, SctpRecoveryProfile};
 pub use packet::{
     BedrockPacketCodec, PacketDescriptor, PacketDirection, PacketRegistry,
     NETWORK_SETTINGS_PACKET_ID, REQUEST_NETWORK_SETTINGS_PACKET_ID,

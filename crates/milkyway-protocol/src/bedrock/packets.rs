@@ -1,6 +1,40 @@
 use super::binary::{CodecError, Reader, Result, Writer};
-use super::packet::{BedrockPacketCodec, NETWORK_SETTINGS_PACKET_ID, REQUEST_NETWORK_SETTINGS_PACKET_ID};
+use super::packet::{BedrockPacketCodec, LOGIN_PACKET_ID, NETWORK_SETTINGS_PACKET_ID, PLAY_STATUS_PACKET_ID, REQUEST_NETWORK_SETTINGS_PACKET_ID};
 use super::version::ProtocolVersion;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(i32)]
+pub enum PlayStatus {
+    LoginSuccess = 0,
+    LoginFailedClientOld = 1,
+    LoginFailedServerOld = 2,
+    PlayerSpawn = 3,
+    LoginFailedInvalidTenant = 4,
+    LoginFailedEditionMismatchEduToVanilla = 5,
+    LoginFailedEditionMismatchVanillaToEdu = 6,
+    LoginFailedServerFullSubClient = 7,
+    LoginFailedEditorMismatchEditorToVanilla = 8,
+    LoginFailedVanillaToEditor = 9,
+}
+
+impl TryFrom<i32> for PlayStatus {
+    type Error = CodecError;
+    fn try_from(value: i32) -> Result<Self> {
+        match value {
+            0 => Ok(Self::LoginSuccess),
+            1 => Ok(Self::LoginFailedClientOld),
+            2 => Ok(Self::LoginFailedServerOld),
+            3 => Ok(Self::PlayerSpawn),
+            4 => Ok(Self::LoginFailedInvalidTenant),
+            5 => Ok(Self::LoginFailedEditionMismatchEduToVanilla),
+            6 => Ok(Self::LoginFailedEditionMismatchVanillaToEdu),
+            7 => Ok(Self::LoginFailedServerFullSubClient),
+            8 => Ok(Self::LoginFailedEditorMismatchEditorToVanilla),
+            9 => Ok(Self::LoginFailedVanillaToEditor),
+            value => Err(CodecError::UnsupportedEnumValue { type_name: "PlayStatus", value: value as u32 as u64 }),
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u16)]
@@ -31,6 +65,59 @@ impl TryFrom<u8> for SctpRecoveryProfile {
             2 => Ok(Self::Balanced),
             value => Err(CodecError::UnsupportedEnumValue { type_name: "SctpRecoveryProfile", value: u64::from(value) }),
         }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoginPacket {
+    pub client_network_version: i32,
+    pub connection_request: String,
+}
+
+impl BedrockPacketCodec for LoginPacket {
+    const ID: u32 = LOGIN_PACKET_ID;
+
+    fn encode_payload(&self, version: ProtocolVersion, writer: &mut Writer) -> Result<()> {
+        if self.client_network_version != version.number() as i32 {
+            return Err(CodecError::VersionFieldMismatch {
+                field: "client_network_version",
+                protocol: version.number(),
+            });
+        }
+        writer.write_i32_be(self.client_network_version)?;
+        writer.write_string(&self.connection_request)
+    }
+
+    fn decode_payload(version: ProtocolVersion, reader: &mut Reader<'_>) -> Result<Self> {
+        let client_network_version = reader.read_i32_be()?;
+        if client_network_version != version.number() as i32 {
+            return Err(CodecError::VersionFieldMismatch {
+                field: "client_network_version",
+                protocol: version.number(),
+            });
+        }
+        let connection_request = reader.read_string()?;
+        ensure_consumed(reader)?;
+        Ok(Self { client_network_version, connection_request })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlayStatusPacket {
+    pub status: PlayStatus,
+}
+
+impl BedrockPacketCodec for PlayStatusPacket {
+    const ID: u32 = PLAY_STATUS_PACKET_ID;
+
+    fn encode_payload(&self, _version: ProtocolVersion, writer: &mut Writer) -> Result<()> {
+        writer.write_i32_be(self.status as i32)
+    }
+
+    fn decode_payload(_version: ProtocolVersion, reader: &mut Reader<'_>) -> Result<Self> {
+        let status = PlayStatus::try_from(reader.read_i32_be()?)?;
+        ensure_consumed(reader)?;
+        Ok(Self { status })
     }
 }
 
@@ -106,6 +193,56 @@ fn ensure_consumed(reader: &Reader<'_>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn login_packet_uses_big_endian_version_and_bounded_connection_request_string() {
+        let packet = LoginPacket {
+            client_network_version: 2225,
+            connection_request: "{\"chain\":[]}".to_owned(),
+        };
+        let mut writer = Writer::default();
+        packet.encode_payload(ProtocolVersion::V1_26_60, &mut writer).unwrap();
+        assert_eq!(&writer.as_slice()[..4], &[0, 0, 0x08, 0xb1]);
+        let mut reader = Reader::new(writer.as_slice());
+        assert_eq!(LoginPacket::decode_payload(ProtocolVersion::V1_26_60, &mut reader).unwrap(), packet);
+    }
+
+    #[test]
+    fn login_packet_rejects_protocol_mismatch_and_oversized_connection_request() {
+        let packet = LoginPacket { client_network_version: 2225, connection_request: String::new() };
+        let mut writer = Writer::default();
+        assert!(matches!(
+            packet.encode_payload(ProtocolVersion::V1_26_70, &mut writer),
+            Err(CodecError::VersionFieldMismatch { field: "client_network_version", .. })
+        ));
+        assert!(writer.is_empty());
+
+        let mut payload = vec![0, 0, 0x08, 0xb1];
+        payload.extend_from_slice(&[0x81, 0x80, 0x40]);
+        let mut reader = Reader::new(&payload);
+        assert!(matches!(
+            LoginPacket::decode_payload(ProtocolVersion::V1_26_60, &mut reader),
+            Err(CodecError::LengthLimitExceeded { .. })
+        ));
+    }
+
+    #[test]
+    fn play_status_uses_big_endian_i32_values() {
+        let packet = PlayStatusPacket { status: PlayStatus::LoginSuccess };
+        let mut writer = Writer::default();
+        packet.encode_payload(ProtocolVersion::V1_26_60, &mut writer).unwrap();
+        assert_eq!(writer.as_slice(), &[0, 0, 0, 0]);
+        let mut reader = Reader::new(&[0, 0, 0, 3]);
+        assert_eq!(
+            PlayStatusPacket::decode_payload(ProtocolVersion::V1_26_60, &mut reader).unwrap(),
+            PlayStatusPacket { status: PlayStatus::PlayerSpawn }
+        );
+        let mut reader = Reader::new(&[0, 0, 0, 10]);
+        assert!(matches!(
+            PlayStatusPacket::decode_payload(ProtocolVersion::V1_26_60, &mut reader),
+            Err(CodecError::UnsupportedEnumValue { type_name: "PlayStatus", .. })
+        ));
+    }
 
     #[test]
     fn request_network_settings_uses_big_endian_client_version() {
