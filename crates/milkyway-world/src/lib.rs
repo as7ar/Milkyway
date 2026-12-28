@@ -318,6 +318,10 @@ pub enum ChunkSerializationError {
     SizeLimitExceeded,
     #[error("block runtime ID {0} cannot be encoded as a signed Bedrock varint")]
     RuntimeIdOutOfRange(u32),
+    #[error("chunk sub-chunk range is invalid or exceeds the supported limit")]
+    InvalidSubChunkRange,
+    #[error("sub-chunk Y coordinate {0} is outside the requested chunk range")]
+    SubChunkOutsideRange(i8),
     #[error(transparent)]
     World(#[from] WorldError),
 }
@@ -351,6 +355,10 @@ impl SubChunk {
     where
         F: FnMut(BlockStateId) -> Option<u32>,
     {
+        if self.non_air_blocks() == 0 {
+            return Ok(vec![9, 0, self.section_y as u8]);
+        }
+
         let mut palette = vec![BlockStateId::AIR];
         let mut palette_lookup = HashMap::new();
         palette_lookup.insert(BlockStateId::AIR, 0u16);
@@ -480,6 +488,12 @@ fn write_var_i32(output: &mut Vec<u8>, value: i32) {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EncodedChunk {
+    pub sub_chunk_count: u32,
+    pub data: Vec<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChunkColumn {
     position: ChunkPos,
     sections: BTreeMap<i8, SubChunk>,
@@ -501,6 +515,71 @@ impl ChunkColumn {
 
     pub const fn revision(&self) -> u64 {
         self.revision
+    }
+
+    pub fn encode_network_payload<F>(
+        &self,
+        min_section_y: i8,
+        max_section_y_exclusive: i8,
+        biome_runtime_id: u32,
+        mut resolve_runtime_id: F,
+    ) -> Result<EncodedChunk, ChunkSerializationError>
+    where
+        F: FnMut(BlockStateId) -> Option<u32>,
+    {
+        let section_count = i16::from(max_section_y_exclusive) - i16::from(min_section_y);
+        if section_count <= 0 || section_count > 64 {
+            return Err(ChunkSerializationError::InvalidSubChunkRange);
+        }
+        if i32::try_from(biome_runtime_id).is_err() {
+            return Err(ChunkSerializationError::RuntimeIdOutOfRange(biome_runtime_id));
+        }
+        for section_y in self.sections.keys() {
+            if *section_y < min_section_y || *section_y >= max_section_y_exclusive {
+                return Err(ChunkSerializationError::SubChunkOutsideRange(*section_y));
+            }
+        }
+
+        let highest_filled = self
+            .sections
+            .iter()
+            .filter(|(_, section)| section.non_air_blocks() > 0)
+            .map(|(section_y, _)| *section_y)
+            .max();
+        let sub_chunk_count = highest_filled
+            .map(|highest| (i16::from(highest) - i16::from(min_section_y) + 1) as u32)
+            .unwrap_or(0);
+
+        let mut data = Vec::with_capacity(1024);
+        if let Some(highest) = highest_filled {
+            for section_y in min_section_y..=highest {
+                match self.sections.get(&section_y) {
+                    Some(section) => data.extend_from_slice(
+                        &section.encode_network(|state| resolve_runtime_id(state))?,
+                    ),
+                    None => data.extend_from_slice(&[9, 0, section_y as u8]),
+                }
+            }
+        }
+
+        for index in 0..section_count {
+            if index == 0 {
+                data.push(1);
+                write_var_i32(&mut data, biome_runtime_id as i32);
+            } else {
+                data.push(0xFF);
+            }
+        }
+        write_var_i32(&mut data, 0);
+        write_var_i32(&mut data, 0);
+
+        if data.len() > MAX_LEVEL_CHUNK_DATA_SIZE {
+            return Err(ChunkSerializationError::SizeLimitExceeded);
+        }
+        Ok(EncodedChunk {
+            sub_chunk_count,
+            data,
+        })
     }
 
     pub fn encode_network_subchunks<F>(
@@ -767,6 +846,45 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn encodes_empty_chunk_biomes_and_empty_payload_sections() {
+        let chunk = ChunkColumn::new(ChunkPos::new(0, 0));
+        let encoded = chunk
+            .encode_network_payload(-4, 20, 0, |state| {
+                (state == BlockStateId::AIR).then_some(0)
+            })
+            .unwrap();
+        assert_eq!(encoded.sub_chunk_count, 0);
+        assert_eq!(encoded.data, {
+            let mut expected = vec![1, 0];
+            expected.extend(std::iter::repeat_n(0xFF, 23));
+            expected.extend([0, 0]);
+            expected
+        });
+    }
+
+    #[test]
+    fn encodes_sparse_sub_chunks_before_biomes_and_empty_entity_arrays() {
+        let mut chunk = ChunkColumn::new(ChunkPos::new(0, 0));
+        chunk.set_block(1, 0, 3, BlockStateId(42)).unwrap();
+        let encoded = chunk
+            .encode_network_payload(-4, 20, 0, |state| match state {
+                BlockStateId::AIR => Some(0),
+                BlockStateId(42) => Some(99),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(encoded.sub_chunk_count, 5);
+        assert_eq!(&encoded.data[..12], &[9, 0, 0xFC, 9, 0, 0xFD, 9, 0, 0xFE, 9, 0, 0xFF]);
+        assert_eq!(&encoded.data[12..16], &[9, 1, 0, 3]);
+        assert_eq!(&encoded.data[encoded.data.len() - 25..encoded.data.len() - 2], &{
+            let mut biomes = vec![1, 0];
+            biomes.extend(std::iter::repeat_n(0xFF, 23));
+            biomes
+        });
+        assert_eq!(&encoded.data[encoded.data.len() - 2..], &[0, 0]);
+    }
 
     #[test]
     fn encodes_air_sub_chunks_using_the_uniform_runtime_palette() {
