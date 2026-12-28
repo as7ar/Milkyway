@@ -289,12 +289,21 @@ pub enum ResourcePackClientResponse {
 }
 
 impl ResourcePackClientResponse {
+    fn variant(&self) -> u32 {
+        match self {
+            Self::Cancel => 0,
+            Self::Downloading { .. } => 1,
+            Self::DownloadingFinished => 2,
+            Self::ResourcePackStackFinished => 3,
+        }
+    }
+
     fn as_wire_str(&self) -> &'static str {
         match self {
-            Self::Cancel => "Cancel",
-            Self::Downloading { .. } => "Downloading",
-            Self::DownloadingFinished => "DownloadingFinished",
-            Self::ResourcePackStackFinished => "ResourcePackStackFinished",
+            Self::Cancel => "cancel",
+            Self::Downloading { .. } => "downloading",
+            Self::DownloadingFinished => "downloadingfinished",
+            Self::ResourcePackStackFinished => "resourcepackstackfinished",
         }
     }
 }
@@ -309,6 +318,7 @@ impl BedrockPacketCodec for ResourcePackClientResponsePacket {
 
     fn encode_payload(&self, version: ProtocolVersion, writer: &mut Writer) -> Result<()> {
         ensure_supported_version(version)?;
+        writer.write_var_u32(self.response.variant())?;
         writer.write_string(self.response.as_wire_str())?;
         if let ResourcePackClientResponse::Downloading { pack_ids } = &self.response {
             validate_count(pack_ids.len(), MAX_PACK_IDS)?;
@@ -322,9 +332,11 @@ impl BedrockPacketCodec for ResourcePackClientResponsePacket {
 
     fn decode_payload(version: ProtocolVersion, reader: &mut Reader<'_>) -> Result<Self> {
         ensure_supported_version(version)?;
-        let response = match reader.read_string()?.as_str() {
-            "Cancel" => ResourcePackClientResponse::Cancel,
-            "Downloading" => {
+        let variant = reader.read_var_u32()?;
+        let response_name = reader.read_string()?;
+        let response = match (variant, response_name.as_str()) {
+            (0, "cancel") => ResourcePackClientResponse::Cancel,
+            (1, "downloading") => {
                 let count = read_count(reader, MAX_PACK_IDS)?;
                 let mut pack_ids = Vec::with_capacity(count);
                 for _ in 0..count {
@@ -332,9 +344,9 @@ impl BedrockPacketCodec for ResourcePackClientResponsePacket {
                 }
                 ResourcePackClientResponse::Downloading { pack_ids }
             }
-            "DownloadingFinished" => ResourcePackClientResponse::DownloadingFinished,
-            "ResourcePackStackFinished" => ResourcePackClientResponse::ResourcePackStackFinished,
-            _ => return Err(CodecError::InvalidPacketFields("unknown resource pack response")),
+            (2, "downloadingfinished") => ResourcePackClientResponse::DownloadingFinished,
+            (3, "resourcepackstackfinished") => ResourcePackClientResponse::ResourcePackStackFinished,
+            _ => return Err(CodecError::InvalidPacketFields("unknown or mismatched resource pack response")),
         };
         ensure_consumed(reader)?;
         Ok(Self { response })
