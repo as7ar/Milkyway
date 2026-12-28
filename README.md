@@ -36,9 +36,9 @@ Applications using the Kotlin API must enable native access when starting the JV
 java --enable-native-access=ALL-UNNAMED ...
 ```
 
-## Networking direction
+## Networking
 
-Modern Bedrock networking is based on NetherNet and WebRTC. RakNet is retained only as a possible legacy transport. The protocol crate currently provides uncompressed Bedrock game-packet batch framing; compression negotiation, NetherNet signaling, ICE, DTLS, SCTP data channels, authentication, player sessions, chunks, and gameplay are not implemented yet.
+Modern Bedrock clients use NetherNet, a WebRTC-based transport. The protocol crate now includes the two NetherNet data-channel labels and message framing, including reliable-channel fragmentation and reassembly. HTTP signaling, WebRTC peer connections, identity assertions, authentication, player sessions, compression negotiation, chunks, and gameplay are not implemented yet.
 
 ## References
 
