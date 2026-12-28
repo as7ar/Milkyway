@@ -54,7 +54,7 @@ The initial in-house NetherNet framing prototype has been removed from the proto
 
 ### M1 — NetherNet transport
 
-**Priority: Active**
+**Status: Complete (transport adapter verified; server-runtime integration is M3)**
 
 Create a dedicated milkyway-network crate. Keep transport implementation separate from Bedrock packet definitions.
 
@@ -77,12 +77,12 @@ Implementation order:
 - Both NetherNet data channels are negotiated with the expected reliability semantics.
 - Reliable messages are delivered in order and fragmented messages are reassembled correctly.
 - Unreliable messages are not silently treated as reliable.
-- Disconnects and failed handshakes release all transport-owned resources; established sessions are explicitly owned and closed by the server runtime.
+- Disconnects, failed handshakes, queued-session shutdown, and dropped connection handles release transport-owned resources. Active handles are explicitly caller-owned; coordinated server-runtime shutdown is covered by M3.
 - Malformed or oversized frames cannot cause unbounded allocation.
 
 ### M2 — Bedrock protocol foundation
 
-**Status: Partial implementation exists**
+**Priority: Active / partial implementation exists**
 
 Continue in milkyway-protocol.
 
