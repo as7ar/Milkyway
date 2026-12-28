@@ -552,7 +552,7 @@ mod tests {
             Err(WorldError::BlockIndexOutOfRange(SUB_CHUNK_VOLUME))
         );
 
-        for index in 0..SUB_CHUNK_VOLUME {
+        for index in 0..(MAX_BLOCK_PALETTE_ENTRIES - 1) {
             storage
                 .set_block(index, BlockStateId(index as u32 + 1))
                 .unwrap();
