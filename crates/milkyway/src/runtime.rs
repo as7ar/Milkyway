@@ -6,10 +6,10 @@ use milkyway_protocol::bedrock::{
     BatchCompression, BatchError, BedrockBatch, BedrockPacket, CodecError, CompressionError,
     DisconnectMessages, DisconnectPacket, LoginPacket, NetworkSettingsPacket,
     PacketCompressionAlgorithm, ProtocolVersion, Reader, RequestNetworkSettingsPacket,
-    SctpRecoveryProfile, Writer,
+    SctpRecoveryProfile, Writer, BedrockPacketCodec,
 };
-use tokio::sync::{watch, JoinSet};
-use tokio::task::JoinError;
+use tokio::sync::watch;
+use tokio::task::{JoinError, JoinSet};
 use tokio::time::timeout;
 
 pub type Result<T> = std::result::Result<T, ServerError>;
@@ -153,15 +153,15 @@ async fn handle_connection(
     mut shutdown: watch::Receiver<bool>,
 ) -> Result<()> {
     let network_id = connection.network_id().to_owned();
-    tracing::debug!(network_id, "starting Bedrock protocol session");
+    tracing::debug!(network_id = %network_id, "starting Bedrock protocol session");
 
     let result = run_login_exchange(&connection, &config, &mut shutdown).await;
     if let Err(error) = &result {
-        tracing::warn!(network_id, %error, "Bedrock protocol session ended with an error");
+        tracing::warn!(network_id = %network_id, %error, "Bedrock protocol session ended with an error");
     }
 
     connection.close().await;
-    tracing::debug!(network_id, "Bedrock protocol session closed");
+    tracing::debug!(network_id = %network_id, "Bedrock protocol session closed");
     result
 }
 
