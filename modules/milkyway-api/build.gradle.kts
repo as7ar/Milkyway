@@ -1,5 +1,5 @@
 plugins {
-    `java-library`
+    alias(libs.plugins.kotlin.jvm)
 }
 
 group = rootProject.group
@@ -9,10 +9,11 @@ dependencies {
     api(libs.fassionfruit)
 }
 
+kotlin {
+    jvmToolchain(25)
+}
+
 java {
-    toolchain {
-        languageVersion = JavaLanguageVersion.of(25)
-    }
     withSourcesJar()
     withJavadocJar()
 }
