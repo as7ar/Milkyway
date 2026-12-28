@@ -144,11 +144,11 @@ Compression framing is disabled before negotiation. After `NetworkSettings`, eac
 
 Implement in milkyway-world and milkyway-entity, integrating through the engine rather than coupling these crates to the network implementation.
 
-- [x] Define validated world settings, dimensions, block/chunk coordinates, chunk columns, sub-chunks, and bounded dense block-state storage. Palette serialization remains pending.
+- [x] Define validated world settings, dimensions, block/chunk coordinates, chunk columns, sub-chunks, and bounded paletted block-state storage.
 - [ ] Implement chunk serialization for the target Bedrock protocol.
 - [ ] Implement world storage and asynchronous chunk loading.
 - [ ] Implement deterministic basic terrain generation.
-- [ ] Define entity IDs, entity lifecycle, transforms, and attributes.
+- [x] Define entity IDs, bounded entity registry, lifecycle transitions, transforms, and validated attributes.
 - [ ] Implement player spawn, movement, and basic collision.
 - [ ] Implement block and entity interaction.
 - [ ] Add inventory and item foundations.
