@@ -120,34 +120,33 @@ impl NetherNetFrameDecoder {
             return Ok(Some(pending.payload));
         }
 
-        if let Some(pending) = self.pending.as_ref() {
-            if remaining != pending.expected_remaining {
-                let expected = pending.expected_remaining;
-                self.pending = None;
-                return Err(FrameError::UnexpectedFragment {
-                    expected,
-                    actual: remaining,
-                });
-            }
+        let Some(expected) = self.pending.as_ref().map(|pending| pending.expected_remaining) else {
+            self.pending = Some(PendingMessage {
+                expected_remaining: remaining - 1,
+                payload: payload.to_vec(),
+            });
+            return Ok(None);
+        };
 
-            let message_size = pending.payload.len() + payload.len();
-            if message_size > MAX_MESSAGE_SIZE {
-                self.pending = None;
-                return Err(FrameError::MessageTooLarge(message_size));
-            }
+        if remaining != expected {
+            self.pending = None;
+            return Err(FrameError::UnexpectedFragment {
+                expected,
+                actual: remaining,
+            });
         }
 
-        match self.pending.as_mut() {
-            Some(pending) => {
-                pending.payload.extend_from_slice(payload);
-                pending.expected_remaining = remaining - 1;
-            }
-            None => {
-                self.pending = Some(PendingMessage {
-                    expected_remaining: remaining - 1,
-                    payload: payload.to_vec(),
-                });
-            }
+        let message_size = self.pending.as_ref().map_or(payload.len(), |pending| {
+            pending.payload.len() + payload.len()
+        });
+        if message_size > MAX_MESSAGE_SIZE {
+            self.pending = None;
+            return Err(FrameError::MessageTooLarge(message_size));
+        }
+
+        if let Some(pending) = self.pending.as_mut() {
+            pending.payload.extend_from_slice(payload);
+            pending.expected_remaining = remaining - 1;
         }
 
         Ok(None)
@@ -206,7 +205,7 @@ mod tests {
         let payload = b"abcdefgh";
         let frames = encode_message(DataChannel::Reliable, payload, 3).unwrap();
 
-        assert_eq!(frames.iter().map(|frame| frame[0]).collect::<Vec<_>>(), [2, 1, 0]);
+        assert_eq!(frames.iter().map(|frame| frame[0]).collect::<Vec<_>>(), vec![2, 1, 0]);
 
         let mut decoder = NetherNetFrameDecoder::new(DataChannel::Reliable);
         assert_eq!(decoder.decode(&frames[0]).unwrap(), None);
