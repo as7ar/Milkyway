@@ -152,7 +152,7 @@ Implement in milkyway-world and milkyway-entity, integrating through the engine 
 - [ ] Implement player spawn, movement, and basic collision.
 - [ ] Implement block and entity interaction.
 - [ ] Add inventory and item foundations.
-- [ ] Add a minimal tick loop and deterministic scheduling.
+- [x] Add a bounded deterministic tick scheduler; integrating it into the engine tick loop remains pending.
 
 **Acceptance criteria**
 - A logged-in player can spawn into a generated world.

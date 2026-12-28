@@ -3,6 +3,9 @@ use std::sync::Arc;
 
 use tokio::sync::RwLock;
 
+mod storage;
+pub use storage::{StorageError, WorldStorage};
+
 pub const CHUNK_SIZE: i32 = 16;
 pub const SUB_CHUNK_VOLUME: usize = 16 * 16 * 16;
 pub const MAX_WORLD_NAME_BYTES: usize = 64;
