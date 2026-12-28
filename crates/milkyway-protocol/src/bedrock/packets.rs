@@ -547,4 +547,73 @@ mod tests {
         let mut reader = Reader::new(&[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xAA]);
         assert_eq!(NetworkSettingsPacket::decode_payload(ProtocolVersion::V1_26_60, &mut reader), Err(CodecError::TrailingBytes(1)));
     }
+
+    #[test]
+    fn parses_modern_full_authentication_envelope() {
+        let identity = serde_json::json!({
+            "AuthenticationType": 0,
+            "Token": "multiplayer.jwt",
+            "Certificate": "{\\"chain\\":[]}"
+        }).to_string();
+        let envelope = LoginIdentityEnvelope::parse(&identity).unwrap();
+        assert_eq!(envelope.authentication_type, LoginAuthenticationType::Full);
+        assert_eq!(envelope.token, "multiplayer.jwt");
+        assert!(envelope.certificate_chain.is_empty());
+    }
+
+    #[test]
+    fn parses_self_signed_and_legacy_chain_envelopes() {
+        let offline = serde_json::json!({
+            "AuthenticationType": 2,
+            "Token": "self-signed.jwt",
+            "Certificate": "{\\"chain\\":[]}"
+        }).to_string();
+        let parsed = LoginIdentityEnvelope::parse(&offline).unwrap();
+        assert_eq!(parsed.authentication_type, LoginAuthenticationType::SelfSigned);
+        assert_eq!(parsed.token, "self-signed.jwt");
+
+        let legacy = r#"{\\"chain\\":[\\"one\\",\\"two\\",\\"three\\"]}"#;
+        let parsed = LoginIdentityEnvelope::parse(legacy).unwrap();
+        assert_eq!(parsed.authentication_type, LoginAuthenticationType::Full);
+        assert_eq!(parsed.certificate_chain, ["one", "two", "three"]);
+    }
+
+    #[test]
+    fn preserves_guest_type_for_auth_policy_to_reject() {
+        let guest = r#"{\\"AuthenticationType\\":1,\\"Token\\":\\"guest.jwt\\"}"#;
+        let parsed = LoginIdentityEnvelope::parse(guest).unwrap();
+        assert_eq!(parsed.authentication_type, LoginAuthenticationType::Guest);
+    }
+
+    #[test]
+    fn rejects_invalid_auth_envelopes_and_excessive_json_depth() {
+        assert_eq!(
+            LoginIdentityEnvelope::parse("{"),
+            Err(CodecError::InvalidJson)
+        );
+        assert!(matches!(
+            LoginIdentityEnvelope::parse(r#"{\\"AuthenticationType\\":3,\\"Token\\":\\"x\\"}"#),
+            Err(CodecError::UnsupportedEnumValue { type_name: "LoginAuthenticationType", .. })
+        ));
+        assert!(matches!(
+            LoginIdentityEnvelope::parse(r#"{\\"AuthenticationType\\":0,\\"Token\\":\\"x\\",\\"Certificate\\":\\"{}\\"}"#),
+            Err(CodecError::InvalidLoginEnvelope(_))
+        ));
+
+        let mut nested = "null".to_owned();
+        for _ in 0..65 {
+            nested = format!("[{nested}]");
+        }
+        let certificate = serde_json::json!({"chain": [], "nested": nested}).to_string();
+        let identity = serde_json::json!({
+            "AuthenticationType": 0,
+            "Token": "x",
+            "Certificate": certificate
+        }).to_string();
+        assert!(matches!(
+            LoginIdentityEnvelope::parse(&identity),
+            Err(CodecError::InvalidLoginEnvelope("JSON nesting exceeds 64 levels"))
+        ));
+    }
+
 }
