@@ -1356,7 +1356,9 @@ version = "0.1.0"
 [[package]]
 name = "milkyway-entity"
 version = "0.1.0"
-
+dependencies = [
+ "thiserror",
+]
 [[package]]
 name = "milkyway-ffi"
 version = "0.1.0"
