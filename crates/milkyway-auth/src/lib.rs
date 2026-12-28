@@ -360,9 +360,9 @@ mod tests {
     use super::*;
     use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
-    const TEST_MODULUS: &str = "nl3hih_lhplrkFEEzBuDHQS-AmfEXipUdrsUrXUdMRizf7sCvUxDQ9Ap1ZSWABb9JXL5comnKs-fF0C7dS6AuJvd9lL5Ny2GpGtaLE-34EqcCSJC_WbrezY1qu0SFFHmAi5h7dgIOWy2YqlmW08H1s0ztVWa-ea8U6JQcEugCdwaMSScTTiNAYR1MG2TpMpfMBvMtuHceitDtVRXaAxR_djdWJr0T75K4GLfC03pUqzXgSc3W0Ceuzpe50RycsOVyGK5jHxAj5SHjUqfJxy9bOQk0z9q_FHHhjWEkvr4dL0T3w-73E1WbALg3nAKyUYVUP-nMb4m4r5yaHKthL6EQw";
+    const TEST_MODULUS: &str = "o3DGHrf1QJOz1a0IsYFzKfuskm90E40iW_vm__AlpNFk6-YAureiIxqIb4XaP8dH_dQzTLJIDQiGGQ6eECdHxNPTP090OKLzAgJd2QASIIqtXru9F4VdZipa17zD_LZK1DMnyejCALt-Q78uLN0hObAoqcWBFaE6jzDqNUPhpssP3akYrmqxOLcHvKbIUChwfJox4oTgN5Stvpm0hRSQgW2joouvpa3Hw0AOopMJ1yXvZquUUfZoMPGzqh5lVKAUcA77BWPHf6ZFQIwUFWM9Ck64pDKkKhhRt0JQmlGg9cWa2xKXl5v1Kw2dW_HkywjCQUux2JGUyyAx20Em9UHMKw";
     const TEST_EXPONENT: &str = "AQAB";
-    const VALID_TOKEN: &str = "eyJhbGciOiJSUzI1NiIsImtpZCI6Im1pbGt5d2F5LXRlc3Qta2V5IiwidHlwIjoiSldUIn0.eyJpc3MiOiJodHRwczovL2F1dGhvcml6YXRpb24uZnJhbmNoaXNlLm1pbmVjcmFmdC1zZXJ2aWNlcy5uZXQvIiwiYXVkIjoiYXBpOi8vYXV0aC1taW5lY3JhZnQtc2VydmljZXMvbXVsdGlwbGF5ZXIiLCJpYXQiOjE3NjcyMjU2MDAsImV4cCI6NDEwMjQ0NDgwMCwiY3BrIjp7Imt0eSI6IkVDIiwiY3J2IjoiUC0zODQiLCJ4IjoiQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQSIsInkiOiJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCIn0sInhpZCI6InRlc3QteHVpZCIsInhuYW1lIjoiTWlsa3lXYXlUZXN0In0.at9xrWnDWN8sjfYzwhN2u7kf5SNP-5IpW4vgDGjBKbwAehfztmQLPqBdNQlqacl5C0iUsMhk5RIlt5U3uTZMgF6NqnqIEDlP6cb4-mtIA6Xi9TdmzrtYtMQ0fqbvnGOXw1MrnmbKKGbFUOPqoBtQr43gt50NC2MWWNPyd7U-Wu29Ckj1BtQ6SAEIVPjVMkis2WOdgsHP9z7EbPa5I4yepoZl2qMGYy9-9_QIVc3ha5cUkqXxfWOefEE4nqaEymkv4KlrMVOexyZYPiH3rS1Z_nZ0OctV8ANPe6f8DFvzq4VsOX7TpzBCbJvX9dIPhiMDylNZO2Rdeny1GhbMXFg9dA";
+    const VALID_TOKEN: &str = "eyJhbGciOiJSUzI1NiIsImtpZCI6Im1pbGt5d2F5LXRlc3Qta2V5IiwidHlwIjoiSldUIn0.eyJpc3MiOiJodHRwczovL2F1dGhvcml6YXRpb24uZnJhbmNoaXNlLm1pbmVjcmFmdC1zZXJ2aWNlcy5uZXQvIiwiYXVkIjoiYXBpOi8vYXV0aC1taW5lY3JhZnQtc2VydmljZXMvbXVsdGlwbGF5ZXIiLCJpYXQiOjE3NjcyMjU2MDAsImV4cCI6NDEwMjQ0NDgwMCwiY3BrIjp7Imt0eSI6IkVDIiwiY3J2IjoiUC0zODQiLCJ4IjoiQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQSIsInkiOiJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCIn0sInhpZCI6InRlc3QteHVpZCIsInhuYW1lIjoiTWlsa3lXYXlUZXN0In0.KJqy09qW8iV5RvTMFT8A43TxNMqOHg-TU70Qd_9WXWP7Z8x2Sw80WW9J5gQRjtQuT9uIM9vT8yZ3bpEjqiGzfYKJu4_LyIrWapzVOHClaBkoCWK3yuBic5lOR18_rnZR3_vFAWkKAUv6E9kHpqztdgh2D7THA0ivT7jex88MMQs0Yg0sWibPpr1utnVZM-kDPQlNDGzrCXgn2MVuSSMHKZfKSwZO9mjVpMBtu1-4OfbhiU6JInD5w9oiFAwKzrcB_n4Fep0fKtGAONatEFNqADGRmL08N4N1XgPWL_mZ_pCWsaRRqKjvVTlzpEwXQ01i23bXnFEreqsAWP7H6pKeBA";
 
     fn verifier() -> MojangTokenVerifier {
         let jwks = JwkSet {
@@ -389,9 +389,14 @@ mod tests {
 
     #[test]
     fn rejects_a_tampered_signature() {
-        let mut token = VALID_TOKEN.to_owned();
-        let last = token.pop().unwrap();
-        token.push(if last == 'A' { 'B' } else { 'A' });
+        let mut segments = VALID_TOKEN.split('.');
+        let header = segments.next().unwrap();
+        let payload = segments.next().unwrap();
+        let signature = segments.next().unwrap();
+        let mut signature = signature.as_bytes().to_vec();
+        signature[0] = if signature[0] == b'A' { b'B' } else { b'A' };
+        let signature = String::from_utf8(signature).unwrap();
+        let token = format!("{header}.{payload}.{signature}");
         assert!(milkyway_network::TokenVerifier::verify(&verifier(), &token).is_err());
     }
 
