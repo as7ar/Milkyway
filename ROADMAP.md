@@ -31,7 +31,7 @@ This document is the source of truth for implementation order, scope, and milest
 - [ ] A Bedrock client can complete the full connection and login flow.
 - [ ] A client can enter a world and perform basic gameplay.
 
-The existing Nethernet framing code is a protocol building block, not a functioning WebRTC transport. M1 currently uses a dedicated adapter over the MIT-licensed MCBRS-NetherNet implementation, pinned to a reviewed revision. This is a provisional choice, not a permanent commitment. The Apache-2.0 bedrock-crustaceans/nethernet project is also being evaluated because its Sans-I/O core and Tokio adapter offer a useful separation of protocol state from runtime I/O. A replacement must pass MilkyWay-owned Bedrock compatibility, security, load, cancellation, and resource-bound tests before adoption. The adapter enforces a bounded queue and a hard cap on established/queued connections.
+The existing Nethernet framing code is a protocol building block, not a functioning WebRTC transport. M1 currently uses a dedicated adapter over the MIT-licensed MCBRS-NetherNet implementation, pinned to a reviewed revision. This is a provisional choice, not a permanent commitment. The Apache-2.0 bedrock-crustaceans/nethernet project is also being evaluated because its Sans-I/O core and Tokio adapter offer a useful separation of protocol state from runtime I/O, and it has dedicated HTTP signaling integration tests. However, the inspected project version is 0.1.1 and the reviewed evidence does not yet establish the same retail Bedrock client result recorded by MCBRS-NetherNet. The current MCBRS revision records a successful retail Bedrock connection through identity validation, signed answer acceptance, data-channel establishment, and receipt of RequestNetworkSettings (protocol 2225). Therefore MCBRS remains the provisional choice based on client-compatibility evidence, not familiarity. A replacement must demonstrate at least equivalent retail-client compatibility plus stronger security, load, cancellation, and resource-bound behavior before adoption. The adapter enforces a bounded queue and a hard cap on established/queued connections.
 
 ## Milestones
 
@@ -189,7 +189,7 @@ Work only on M1 until its acceptance criteria are met. Do not start gameplay sys
 
 1. Audit current NetherNet framing and identify missing protocol behavior.
 2. Verify the target version's signaling, identity, ICE, and data-channel requirements against authoritative references and established implementations.
-3. [x] Select and pin the initial MIT-licensed MCBRS-NetherNet transport adapter; keep the choice provisional pending comparison with alternative implementations.
+3. [x] Select and pin the initial MIT-licensed MCBRS-NetherNet transport adapter based on its recorded retail Bedrock client test; keep the choice provisional pending comparative verification.
 4. [x] Add crates/milkyway-network as the MilkyWay-owned adapter around the transport dependency.
 5. [x] Add a local peer-to-peer integration test and verify it in CI.
 6. [x] Bound the established connection queue and enforce a configurable maximum connection count.

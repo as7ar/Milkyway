@@ -54,7 +54,7 @@ impl NetworkConfig {
             identity_path: PathBuf::from("keys/server_identity_key.pem"),
             server_info,
             transport: NetherNetConfig::default(),
-            max_connections: 1024,
+            max_connections: 128,
         }
     }
 }
@@ -78,9 +78,14 @@ impl NetworkServer {
         }
 
         let identity = ServerIdentity::load_or_generate(&config.identity_path)?;
+        let mut transport = config.transport;
+        transport.max_pending_connections =
+            transport.max_pending_connections.min(config.max_connections);
+        transport.accept_backlog = transport.accept_backlog.min(config.max_connections);
+
         let listener = NetherNetListener::bind(
             config.signaling_addr,
-            config.transport,
+            transport,
             identity,
             config.server_info,
         )
