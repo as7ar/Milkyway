@@ -42,6 +42,10 @@ pub enum AuthError {
     NoSupportedKeys,
     #[error("invalid base64url value in JWKS: {0}")]
     Base64(#[from] base64::DecodeError),
+    #[error("invalid server identity key: {0}")]
+    InvalidServerIdentityKey(String),
+    #[error("failed to generate a cryptographically secure handshake salt")]
+    Random,
 }
 
 #[derive(Debug, Deserialize)]
@@ -81,6 +85,62 @@ struct JwtHeader {
     jku: Option<String>,
     jwk: Option<Value>,
     x5u: Option<String>,
+}
+
+pub struct BedrockHandshakeSigner {
+    signing_key: mcbrs_nethernet::identity::jose::SigningKey,
+    x5u: String,
+}
+
+impl BedrockHandshakeSigner {
+    pub fn from_pkcs8_pem(pem: &str) -> Result<Self, AuthError> {
+        use p384::elliptic_curve::sec1::ToEncodedPoint;
+        use p384::pkcs8::EncodePublicKey as _;
+
+        let signing_key =
+            mcbrs_nethernet::identity::jose::SigningKey::from_pkcs8_pem(pem)
+                .map_err(|error| AuthError::InvalidServerIdentityKey(error.to_string()))?;
+        let verifying_key = signing_key.verifying_key();
+        let mcbrs_nethernet::identity::jose::VerifyingKey::Es384(verifying_key) =
+            verifying_key;
+        let public_key = p384::PublicKey::from_sec1_bytes(
+            verifying_key.to_encoded_point(false).as_bytes(),
+        )
+        .map_err(|error| AuthError::InvalidServerIdentityKey(error.to_string()))?;
+        let public_key_der = public_key
+            .to_public_key_der()
+            .map_err(|error| AuthError::InvalidServerIdentityKey(error.to_string()))?;
+
+        Ok(Self {
+            signing_key,
+            x5u: base64::engine::general_purpose::STANDARD.encode(public_key_der.as_bytes()),
+        })
+    }
+
+    pub fn create_token(&self) -> Result<String, AuthError> {
+        use ring::rand::SecureRandom as _;
+
+        let mut salt = [0u8; 16];
+        ring::rand::SystemRandom::new()
+            .fill(&mut salt)
+            .map_err(|_| AuthError::Random)?;
+
+        let header = serde_json::json!({
+            "alg": "ES384",
+            "x5u": self.x5u,
+        });
+        let claims = serde_json::json!({
+            "salt": base64::engine::general_purpose::STANDARD.encode(salt),
+        });
+        let header = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&header)?);
+        let claims = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&claims)?);
+        let signing_input = format!("{header}.{claims}");
+        let signature = self.signing_key.sign(signing_input.as_bytes());
+        Ok(format!(
+            "{signing_input}.{}",
+            URL_SAFE_NO_PAD.encode(signature)
+        ))
+    }
 }
 
 pub struct MojangTokenVerifier {
@@ -379,6 +439,26 @@ mod tests {
             client: reqwest::Client::new(),
             keys: RwLock::new(parse_jwks(jwks).unwrap()),
         }
+    }
+
+    #[test]
+    fn creates_a_verifiable_nethernet_handshake_token() {
+        use base64::engine::general_purpose::STANDARD;
+        use mcbrs_nethernet::identity::jose::{Jwt, SigningKey, VerifyingKey};
+
+        let identity_key = SigningKey::generate();
+        let pem = identity_key.to_pkcs8_pem().unwrap();
+        let signer = BedrockHandshakeSigner::from_pkcs8_pem(&pem).unwrap();
+        let token = signer.create_token().unwrap();
+        let jwt = Jwt::parse(&token).unwrap();
+
+        assert_eq!(jwt.alg(), "ES384");
+        let x5u = jwt.header["x5u"].as_str().unwrap();
+        let public_key = VerifyingKey::from_spki_base64(x5u).unwrap();
+        jwt.verify_signature(&public_key).unwrap();
+
+        let salt = STANDARD.decode(jwt.claims["salt"].as_str().unwrap()).unwrap();
+        assert_eq!(salt.len(), 16);
     }
 
     #[test]

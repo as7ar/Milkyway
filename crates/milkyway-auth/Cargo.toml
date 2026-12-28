@@ -8,6 +8,7 @@ license.workspace = true
 base64 = "0.22"
 futures-util = "0.3"
 mcbrs-nethernet = { git = "https://github.com/MCB-RS/MCBRS-NetherNet", rev = "095e56d3d725e465a5ce9a489140a146f5258d58" }
+p384 = { version = "0.13", features = ["pkcs8"] }
 milkyway-network.workspace = true
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
 ring = "0.17"

@@ -1,11 +1,13 @@
 use std::net::SocketAddr;
+use std::sync::Arc;
 use std::time::Duration;
 
-use milkyway_auth::{AuthError, MojangTokenVerifier};
+use milkyway_auth::{AuthError, BedrockHandshakeSigner, MojangTokenVerifier};
 use milkyway_network::{Channel, ClientAuth, ClientIdentity, Jwt, Message, NetworkConfig, NetworkConnection, NetworkError, NetworkServer, TokenVerifier};
 use milkyway_protocol::bedrock::{
-    BatchCompression, BatchError, BedrockBatch, BedrockPacket, CodecError, CompressionError,
-    DisconnectMessages, DisconnectPacket, LoginAuthenticationType, LoginPacket, NetworkSettingsPacket,
+    BatchCompression, BatchError, BedrockBatch, BedrockPacket, ClientToServerHandshakePacket,
+    CodecError, CompressionError, DisconnectMessages, DisconnectPacket, LoginAuthenticationType,
+    LoginPacket, NetworkSettingsPacket, PlayStatus, PlayStatusPacket, ServerToClientHandshakePacket,
     PacketCompressionAlgorithm, ProtocolVersion, Reader, RequestNetworkSettingsPacket,
     SctpRecoveryProfile, Writer, BedrockPacketCodec,
 };
@@ -21,6 +23,8 @@ pub enum ServerError {
     Network(#[from] NetworkError),
     #[error(transparent)]
     Authentication(#[from] AuthError),
+    #[error("failed to read the server identity key: {0}")]
+    IdentityKeyIo(#[from] std::io::Error),
     #[error(transparent)]
     Batch(#[from] BatchError),
     #[error(transparent)]
@@ -75,7 +79,8 @@ pub struct ServerRuntime {
     config: ServerConfig,
     auth_refresh_shutdown: Option<watch::Sender<bool>>,
     auth_refresh_task: Option<tokio::task::JoinHandle<()>>,
-    auth_verifier: Option<std::sync::Arc<dyn TokenVerifier>>,
+    auth_verifier: Option<Arc<dyn TokenVerifier>>,
+    handshake_signer: Arc<BedrockHandshakeSigner>,
 }
 
 impl ServerRuntime {
@@ -111,7 +116,10 @@ impl ServerRuntime {
             ClientAuth::Disabled => None,
         };
 
+        let identity_path = network_config.identity_path.clone();
         let network = NetworkServer::bind(network_config).await?;
+        let identity_pem = std::fs::read_to_string(identity_path)?;
+        let handshake_signer = Arc::new(BedrockHandshakeSigner::from_pkcs8_pem(&identity_pem)?);
         let (auth_refresh_shutdown, auth_refresh_task) = match verifier {
             Some(verifier) => {
                 let (shutdown, receiver) = watch::channel(false);
@@ -125,6 +133,7 @@ impl ServerRuntime {
             auth_refresh_shutdown,
             auth_refresh_task,
             auth_verifier,
+            handshake_signer,
         })
     }
 
@@ -140,6 +149,7 @@ impl ServerRuntime {
             idle_timeout: self.config.idle_timeout,
             compression_threshold: self.config.compression_threshold,
             auth_verifier: self.auth_verifier.clone(),
+            handshake_signer: self.handshake_signer.clone(),
         };
 
         if *shutdown.borrow() {
@@ -412,6 +422,97 @@ async fn run_login_exchange(
         display_name = ?authenticated.display_name,
         "Bedrock player identity and client data verified"
     );
+
+    let handshake = ServerToClientHandshakePacket {
+        token: config.handshake_signer.create_token()?,
+    };
+    let handshake_batch = encode_packet(&handshake, version)?;
+    connection.send(&compression.encode(&handshake_batch)?).await?;
+
+    let Some(message) = receive_message_or_disconnect(
+        connection,
+        shutdown,
+        config.idle_timeout,
+        version,
+        Some(&compression),
+        "Timed out waiting for ClientToServerHandshake.",
+    )
+    .await? else {
+        return Ok(());
+    };
+    if message.channel != Channel::Reliable {
+        send_disconnect(
+            connection,
+            version,
+            49,
+            "Expected ClientToServerHandshake on the reliable channel.",
+            Some(&compression),
+        )
+        .await?;
+        return Ok(());
+    }
+
+    let decompressed = match compression.decode(&message.payload) {
+        Ok(batch) => batch,
+        Err(_) => {
+            send_disconnect(
+                connection,
+                version,
+                49,
+                "Invalid compressed handshake response.",
+                Some(&compression),
+            )
+            .await?;
+            return Ok(());
+        }
+    };
+    let batch = match BedrockBatch::decode(&decompressed) {
+        Ok(batch) => batch,
+        Err(_) => {
+            send_disconnect(
+                connection,
+                version,
+                49,
+                "Invalid handshake response batch.",
+                Some(&compression),
+            )
+            .await?;
+            return Ok(());
+        }
+    };
+    if batch.packets().len() != 1 || batch.packets()[0].id != 4 {
+        send_disconnect(
+            connection,
+            version,
+            49,
+            "Expected ClientToServerHandshake after ServerToClientHandshake.",
+            Some(&compression),
+        )
+        .await?;
+        return Ok(());
+    }
+    let mut reader = Reader::new(&batch.packets()[0].payload);
+    if ClientToServerHandshakePacket::decode_payload(version, &mut reader).is_err() {
+        send_disconnect(
+            connection,
+            version,
+            49,
+            "Invalid ClientToServerHandshake packet.",
+            Some(&compression),
+        )
+        .await?;
+        return Ok(());
+    }
+
+    // NetherNet already encrypts the data channel with DTLS. The client sends
+    // the Bedrock handshake response but does not enable the AES batch layer.
+    let login_success = encode_packet(
+        &PlayStatusPacket {
+            status: PlayStatus::LoginSuccess,
+        },
+        version,
+    )?;
+    connection.send(&compression.encode(&login_success)?).await?;
     send_disconnect(
         connection,
         version,

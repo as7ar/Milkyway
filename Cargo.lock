@@ -1339,6 +1339,7 @@ dependencies = [
  "futures-util",
  "mcbrs-nethernet",
  "milkyway-network",
+ "p384",
  "reqwest",
  "ring",
  "serde",
