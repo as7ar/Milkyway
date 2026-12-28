@@ -86,12 +86,14 @@ Implementation order:
 
 Continue in milkyway-protocol.
 
+Compression framing is disabled before negotiation. After `NetworkSettings`, each NetherNet batch carries one algorithm byte: `0x00` raw DEFLATE, `0x01` raw Snappy block, or `0xFF` uncompressed. The decoder caps compressed input and decompressed output at `MAX_BATCH_SIZE`; Snappy's declared output length is checked before allocation, and DEFLATE is streamed into a bounded output buffer with trailing bytes rejected.
+
 - [x] Initial Bedrock batch packet framing without the RakNet-only `0xFE` marker for NetherNet payloads.
 - [x] Add bounded binary reader/writer primitives.
 - [x] Add VarInt, VarLong, little-endian numeric, string, UUID, and byte-array codecs.
 - [x] Add packet trait and version-aware packet registry.
 - [x] Implement initial RequestNetworkSettings and versioned NetworkSettings packet encode/decode with strict bounds checking.
-- [ ] Implement compression negotiation and batch compression/decompression.
+- [x] Implement bounded compression framing and batch compression/decompression for negotiated raw DEFLATE, raw Snappy, and uncompressed batches.
 - [ ] Implement encryption primitives and packet encryption state required by the target login flow.
 - [ ] Add golden tests using captured or independently verified protocol fixtures.
 - [ ] Document supported Bedrock protocol versions.
@@ -186,16 +188,15 @@ Implement the public API in modules/milkyway-api and the runtime/loader in a sep
 
 ## Immediate execution plan
 
-Work only on M1 until its acceptance criteria are met. Do not start gameplay systems or expand the public plugin API ahead of the transport.
+M1's NetherNet transport adapter is complete. M2 is active. Continue protocol correctness and the complete Bedrock login path; do not start gameplay systems or expand the public plugin API before a client can log in.
 
-1. Audit current NetherNet framing and identify missing protocol behavior.
-2. Verify the target version's signaling, identity, ICE, and data-channel requirements against authoritative references and established implementations.
-3. [x] Select and pin the initial MIT-licensed MCBRS-NetherNet transport adapter based on its recorded retail Bedrock client test; keep the choice provisional pending comparative verification.
-4. [x] Add crates/milkyway-network as the MilkyWay-owned adapter around the transport dependency.
-5. [x] Add a local peer-to-peer integration test and verify it in CI.
-6. [x] Bound the established connection queue and enforce a configurable maximum connection count.
-7. Re-evaluate the transport dependency and run compatibility, overload, shutdown, and security tests before stabilizing the API.
-8. Integrate the verified transport into milkyway::Server only after the network crate's acceptance criteria pass.
+1. [x] Correct NetherNet batch framing by removing the RakNet-only `0xFE` marker.
+2. [x] Implement bounded binary primitives and version-aware packet codecs for `RequestNetworkSettings` and `NetworkSettings`.
+3. [x] Implement negotiated batch compression using raw DEFLATE, raw Snappy, and uncompressed framing with strict input/output limits.
+4. [ ] Add verified packet fixtures for each supported protocol version and document the supported client matrix.
+5. [ ] Implement the encryption state and handshake packet sequence required by the target login flow.
+6. [ ] Implement Login packet parsing and validation, including the identity JWT chain.
+7. Defer runtime integration into `milkyway::Server` to M3, where connection-state ownership and coordinated shutdown will be implemented.
 
 ## Definition of done
 
