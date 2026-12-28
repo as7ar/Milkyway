@@ -64,9 +64,9 @@ Implementation order:
 2. [x] Define the initial transport configuration, error, listener, and connection adapter types.
 3. [x] Add a bounded established-connection queue and hard connection cap; reject excess sessions instead of allowing unbounded queue growth.
 4. [ ] Re-evaluate MCBRS-NetherNet against alternative implementations, including the Sans-I/O bedrock-crustaceans/nethernet stack, before the transport API is considered stable.
-5. [ ] Verify WebRTC ICE connectivity and DTLS/SCTP through MilkyWay-owned integration tests.
-6. [ ] Negotiate the ReliableDataChannel and UnreliableDataChannel channels.
-7. [ ] Integrate the existing NetherNet frame encoder/decoder with channel I/O.
+5. [x] Verify local WebRTC ICE connectivity and DTLS/SCTP through a MilkyWay-owned integration test.
+6. [x] Negotiate and verify the ReliableDataChannel and UnreliableDataChannel channels.
+7. [x] Verify reliable-channel fragmentation and reassembly through the transport integration test.
 8. [ ] Implement connection timeout, disconnect, cancellation, and cleanup behavior.
 9. [ ] Add bounded per-connection queues and configurable resource limits.
 10. [ ] Add transport-level integration tests and diagnostics.

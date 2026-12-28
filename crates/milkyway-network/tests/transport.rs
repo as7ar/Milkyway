@@ -1,10 +1,10 @@
 use std::time::Duration;
 
 use mcbrs_nethernet::{NetherNetClient, NetherNetClientConfig};
-use milkyway_network::{NetworkConfig, NetworkServer, ServerInfo};
+use milkyway_network::{Channel, NetworkConfig, NetworkServer, ServerInfo};
 
 #[tokio::test]
-async fn exchanges_messages_over_a_local_nethernet_connection() {
+async fn exchanges_reliable_unreliable_and_fragmented_messages() {
     let directory = tempfile::tempdir().unwrap();
     let mut config = NetworkConfig::new(
         "127.0.0.1:0".parse().unwrap(),
@@ -35,19 +35,39 @@ async fn exchanges_messages_over_a_local_nethernet_connection() {
         .unwrap()
         .unwrap();
 
-    client_connection.send(b"client-to-server").await.unwrap();
+    let large_payload = vec![0xA5; 256 * 1024];
+    client_connection.send(&large_payload).await.unwrap();
+
     let message = tokio::time::timeout(Duration::from_secs(5), server_connection.recv())
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(message.payload.as_ref(), b"client-to-server");
+    assert_eq!(message.channel, Channel::Reliable);
+    assert_eq!(message.payload.as_ref(), large_payload);
 
-    server_connection.send(b"server-to-client").await.unwrap();
+    client_connection.send_unreliable(b"client-unreliable").await.unwrap();
+    let message = tokio::time::timeout(Duration::from_secs(5), server_connection.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(message.channel, Channel::Unreliable);
+    assert_eq!(message.payload.as_ref(), b"client-unreliable");
+
+    server_connection.send(b"server-reliable").await.unwrap();
     let message = tokio::time::timeout(Duration::from_secs(5), client_connection.recv())
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(message.payload.as_ref(), b"server-to-client");
+    assert_eq!(message.channel, Channel::Reliable);
+    assert_eq!(message.payload.as_ref(), b"server-reliable");
+
+    server_connection.send_unreliable(b"server-unreliable").await.unwrap();
+    let message = tokio::time::timeout(Duration::from_secs(5), client_connection.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(message.channel, Channel::Unreliable);
+    assert_eq!(message.payload.as_ref(), b"server-unreliable");
 
     client_connection.close().await;
     server_connection.close().await;
