@@ -10,3 +10,13 @@ milkyway-entity.workspace = true
 milkyway-protocol.workspace = true
 milkyway-scheduler.workspace = true
 milkyway-world.workspace = true
+
+milkyway-network.workspace = true
+thiserror = "2"
+tokio = { version = "1", features = ["rt", "sync", "time"] }
+tracing = "0.1"
+
+[dev-dependencies]
+mcbrs-nethernet = { git = "https://github.com/MCB-RS/MCBRS-NetherNet", rev = "095e56d3d725e465a5ce9a489140a146f5258d58" }
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }

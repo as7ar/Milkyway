@@ -1,0 +1,529 @@
+use std::net::SocketAddr;
+use std::time::Duration;
+
+use milkyway_network::{Channel, Message, NetworkConfig, NetworkConnection, NetworkError, NetworkServer};
+use milkyway_protocol::bedrock::{
+    BatchCompression, BedrockBatch, BedrockPacket, ClientToServerHandshakePacket,
+    CodecError, CompressionError, DisconnectMessages, DisconnectPacket, LoginPacket,
+    NetworkSettingsPacket, PacketCompressionAlgorithm, PlayStatus, PlayStatusPacket,
+    ProtocolVersion, Reader, RequestNetworkSettingsPacket, Result as CodecResult,
+    ServerToClientHandshakePacket, SctpRecoveryProfile, Writer,
+};
+use tokio::sync::{watch, JoinSet};
+use tokio::task::JoinError;
+use tokio::time::timeout;
+
+pub type Result<T> = std::result::Result<T, ServerError>;
+
+#[derive(Debug, thiserror::Error)]
+pub enum ServerError {
+    #[error(transparent)]
+    Network(#[from] NetworkError),
+    #[error(transparent)]
+    Codec(#[from] CodecError),
+    #[error(transparent)]
+    Compression(#[from] CompressionError),
+    #[error(transparent)]
+    Task(#[from] JoinError),
+    #[error("invalid server configuration: {0}")]
+    InvalidConfiguration(&'static str),
+    #[error("session timed out while waiting for a packet")]
+    SessionTimeout,
+    #[error("packet ID {0} cannot be represented in the Bedrock batch header")]
+    PacketIdOutOfRange(u32),
+}
+
+#[derive(Debug, Clone)]
+pub struct ServerConfig {
+    pub network: NetworkConfig,
+    pub login_timeout: Duration,
+    pub idle_timeout: Duration,
+    pub shutdown_timeout: Duration,
+    pub compression_threshold: u16,
+}
+
+impl ServerConfig {
+    pub fn new(network: NetworkConfig) -> Self {
+        Self {
+            network,
+            login_timeout: Duration::from_secs(15),
+            idle_timeout: Duration::from_secs(120),
+            shutdown_timeout: Duration::from_secs(5),
+            compression_threshold: 256,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct ServerRuntime {
+    network: NetworkServer,
+    config: ServerConfig,
+}
+
+impl ServerRuntime {
+    pub async fn bind(config: ServerConfig) -> Result<Self> {
+        if config.login_timeout.is_zero()
+            || config.idle_timeout.is_zero()
+            || config.shutdown_timeout.is_zero()
+        {
+            return Err(ServerError::InvalidConfiguration(
+                "login, idle, and shutdown timeouts must be greater than zero",
+            ));
+        }
+
+        let network = NetworkServer::bind(config.network.clone()).await?;
+        Ok(Self { network, config })
+    }
+
+    pub fn local_addr(&self) -> SocketAddr {
+        self.network.local_addr()
+    }
+
+    pub async fn run(self, mut shutdown: watch::Receiver<bool>) -> Result<()> {
+        let (session_shutdown, session_shutdown_rx) = watch::channel(false);
+        let mut sessions = JoinSet::new();
+        let session_config = SessionConfig {
+            login_timeout: self.config.login_timeout,
+            idle_timeout: self.config.idle_timeout,
+            compression_threshold: self.config.compression_threshold,
+        };
+
+        loop {
+            tokio::select! {
+                biased;
+
+                changed = shutdown.changed() => {
+                    if changed.is_err() || *shutdown.borrow() {
+                        break;
+                    }
+                }
+                joined = sessions.join_next(), if !sessions.is_empty() => {
+                    if let Some(joined) = joined {
+                        log_session_result(joined);
+                    }
+                }
+                connection = self.network.accept() => {
+                    let Some(connection) = connection else {
+                        break;
+                    };
+                    let shutdown_rx = session_shutdown_rx.clone();
+                    let config = session_config.clone();
+                    sessions.spawn(async move {
+                        handle_connection(connection, config, shutdown_rx).await
+                    });
+                }
+            }
+        }
+
+        let _ = session_shutdown.send(true);
+        let cleanup = async {
+            while let Some(joined) = sessions.join_next().await {
+                log_session_result(joined);
+            }
+        };
+        if timeout(self.config.shutdown_timeout, cleanup).await.is_err() {
+            sessions.abort_all();
+            while let Some(joined) = sessions.join_next().await {
+                log_session_result(joined);
+            }
+        }
+
+        self.network.shutdown().await?;
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone)]
+struct SessionConfig {
+    login_timeout: Duration,
+    idle_timeout: Duration,
+    compression_threshold: u16,
+}
+
+async fn handle_connection(
+    connection: NetworkConnection,
+    config: SessionConfig,
+    mut shutdown: watch::Receiver<bool>,
+) -> Result<()> {
+    let network_id = connection.network_id().to_owned();
+    tracing::debug!(network_id, "starting Bedrock protocol session");
+
+    let result = run_login_exchange(&connection, &config, &mut shutdown).await;
+    if let Err(error) = &result {
+        tracing::warn!(network_id, %error, "Bedrock protocol session ended with an error");
+    }
+
+    connection.close().await;
+    tracing::debug!(network_id, "Bedrock protocol session closed");
+    result
+}
+
+async fn run_login_exchange(
+    connection: &NetworkConnection,
+    config: &SessionConfig,
+    shutdown: &mut watch::Receiver<bool>,
+) -> Result<()> {
+    let Some(message) = receive_message(connection, shutdown, config.login_timeout).await? else {
+        return Ok(());
+    };
+    if message.channel != Channel::Reliable {
+        send_disconnect(
+            connection,
+            ProtocolVersion::V1_26_60,
+            49,
+            "Expected RequestNetworkSettings on the reliable channel.",
+            None,
+        )
+        .await?;
+        return Ok(());
+    }
+
+    let batch = match BedrockBatch::decode(&message.payload) {
+        Ok(batch) => batch,
+        Err(_) => {
+            send_disconnect(
+                connection,
+                ProtocolVersion::V1_26_60,
+                49,
+                "Invalid Bedrock packet batch.",
+                None,
+            )
+            .await?;
+            return Ok(());
+        }
+    };
+    if batch.packets().len() != 1 || batch.packets()[0].id != 193 {
+        send_disconnect(
+            connection,
+            ProtocolVersion::V1_26_60,
+            49,
+            "Expected RequestNetworkSettings as the first packet.",
+            None,
+        )
+        .await?;
+        return Ok(());
+    }
+
+    let mut reader = Reader::new(&batch.packets()[0].payload);
+    let request = RequestNetworkSettingsPacket::decode_payload(
+        ProtocolVersion::V1_26_60,
+        &mut reader,
+    )?;
+    let protocol_number = u32::try_from(request.client_network_version).ok();
+    let Some(version) = protocol_number.and_then(ProtocolVersion::from_number) else {
+        send_disconnect(
+            connection,
+            ProtocolVersion::V1_26_60,
+            8,
+            "This Bedrock protocol version is not supported.",
+            None,
+        )
+        .await?;
+        return Ok(());
+    };
+
+    let settings = NetworkSettingsPacket {
+        compression_threshold: config.compression_threshold,
+        compression_algorithm: PacketCompressionAlgorithm::Zlib,
+        client_throttle_enabled: false,
+        client_throttle_threshold: 0,
+        client_throttle_scalar: 0.0,
+        sctp_recovery_profile: (version.number() >= 2259)
+            .then_some(SctpRecoveryProfile::Default),
+    };
+    let settings_batch = encode_packet(&settings, version)?;
+    connection.send(&settings_batch).await?;
+
+    let compression =
+        BatchCompression::negotiated(PacketCompressionAlgorithm::Zlib, config.compression_threshold);
+    let Some(message) = receive_message(connection, shutdown, config.login_timeout).await? else {
+        return Ok(());
+    };
+    if message.channel != Channel::Reliable {
+        send_disconnect(
+            connection,
+            version,
+            49,
+            "Expected Login on the reliable channel.",
+            Some(&compression),
+        )
+        .await?;
+        return Ok(());
+    }
+
+    let decompressed = match compression.decode(&message.payload) {
+        Ok(batch) => batch,
+        Err(_) => {
+            send_disconnect(
+                connection,
+                version,
+                49,
+                "Invalid compressed Bedrock batch.",
+                Some(&compression),
+            )
+            .await?;
+            return Ok(());
+        }
+    };
+    let batch = match BedrockBatch::decode(&decompressed) {
+        Ok(batch) => batch,
+        Err(_) => {
+            send_disconnect(
+                connection,
+                version,
+                49,
+                "Invalid Bedrock packet batch.",
+                Some(&compression),
+            )
+            .await?;
+            return Ok(());
+        }
+    };
+    if batch.packets().len() != 1 || batch.packets()[0].id != 1 {
+        send_disconnect(
+            connection,
+            version,
+            49,
+            "Expected Login after NetworkSettings.",
+            Some(&compression),
+        )
+        .await?;
+        return Ok(());
+    }
+
+    let mut reader = Reader::new(&batch.packets()[0].payload);
+    let login = match LoginPacket::decode_payload(version, &mut reader) {
+        Ok(login) => login,
+        Err(_) => {
+            send_disconnect(
+                connection,
+                version,
+                53,
+                "Invalid Login packet.",
+                Some(&compression),
+            )
+            .await?;
+            return Ok(());
+        }
+    };
+    if login.tokens.parse_identity_envelope().is_err() {
+        send_disconnect(
+            connection,
+            version,
+            53,
+            "Invalid login identity envelope.",
+            Some(&compression),
+        )
+        .await?;
+        return Ok(());
+    }
+
+    let reason = if connection.identity().is_none() {
+        "Client identity is not verified."
+    } else {
+        "Login token binding is not implemented yet."
+    };
+    send_disconnect(connection, version, 46, reason, Some(&compression)).await?;
+    Ok(())
+}
+
+async fn receive_message(
+    connection: &NetworkConnection,
+    shutdown: &mut watch::Receiver<bool>,
+    duration: Duration,
+) -> Result<Option<Message>> {
+    if *shutdown.borrow() {
+        return Ok(None);
+    }
+
+    tokio::select! {
+        biased;
+        changed = shutdown.changed() => {
+            let _ = changed;
+            Ok(None)
+        }
+        message = timeout(duration, connection.recv()) => {
+            match message {
+                Ok(message) => Ok(message),
+                Err(_) => Err(ServerError::SessionTimeout),
+            }
+        }
+    }
+}
+
+async fn send_disconnect(
+    connection: &NetworkConnection,
+    version: ProtocolVersion,
+    reason: i32,
+    message: &str,
+    compression: Option<&BatchCompression>,
+) -> Result<()> {
+    let packet = DisconnectPacket {
+        reason,
+        hide_disconnect_reason: false,
+        messages: Some(DisconnectMessages {
+            message: message.to_owned(),
+            filtered_message: String::new(),
+        }),
+    };
+    let batch = encode_packet(&packet, version)?;
+    let frame = match compression {
+        Some(compression) => compression.encode(&batch)?,
+        None => batch,
+    };
+    connection.send(&frame).await?;
+    Ok(())
+}
+
+fn encode_packet<P: milkyway_protocol::bedrock::BedrockPacketCodec>(
+    packet: &P,
+    version: ProtocolVersion,
+) -> Result<Vec<u8>> {
+    let mut writer = Writer::default();
+    packet.encode_payload(version, &mut writer)?;
+    let id = u16::try_from(P::ID).map_err(|_| ServerError::PacketIdOutOfRange(P::ID))?;
+    Ok(BedrockBatch::from_packets(vec![BedrockPacket::new(
+        id,
+        writer.into_inner(),
+    )?])
+    .encode()?)
+}
+
+fn log_session_result(joined: std::result::Result<Result<()>, JoinError>) {
+    match joined {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => tracing::warn!(%error, "Bedrock session task failed"),
+        Err(error) => tracing::error!(%error, "Bedrock session task panicked or was cancelled"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mcbrs_nethernet::{NetherNetClient, NetherNetClientConfig, ServerInfo};
+    use std::net::SocketAddr;
+    use tempfile::tempdir;
+    use tokio::time::timeout;
+
+    fn network_config(identity_path: std::path::PathBuf) -> NetworkConfig {
+        let mut network = NetworkConfig::new(
+            "127.0.0.1:0".parse::<SocketAddr>().unwrap(),
+            ServerInfo::default(),
+        );
+        network.identity_path = identity_path;
+        network.transport.include_loopback_candidates = true;
+        network.allow_unauthenticated = true;
+        network
+    }
+
+    async fn connect(addr: SocketAddr, name: &str) -> mcbrs_nethernet::NetherNetConnection {
+        let client = NetherNetClient::new(NetherNetClientConfig {
+            udp_bind_addrs: vec!["127.0.0.1:0".parse().unwrap()],
+            include_loopback_candidates: true,
+            ..Default::default()
+        })
+        .unwrap();
+        let url = format!("http://{addr}");
+        let (connection, _) = timeout(
+            Duration::from_secs(15),
+            client.connect(&url, name),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        connection
+    }
+
+    #[tokio::test]
+    async fn negotiates_network_settings_and_fails_closed_at_login() {
+        let directory = tempdir().unwrap();
+        let mut config = ServerConfig::new(network_config(
+            directory.path().join("server_identity_key.pem"),
+        ));
+        config.compression_threshold = 1;
+        let runtime = ServerRuntime::bind(config).await.unwrap();
+        let addr = runtime.local_addr();
+        let (shutdown, shutdown_rx) = watch::channel(false);
+        let task = tokio::spawn(runtime.run(shutdown_rx));
+        let client = connect(addr, "milkyway-runtime-login").await;
+
+        let request = RequestNetworkSettingsPacket {
+            client_network_version: 2225,
+        };
+        let request_batch = encode_packet(&request, ProtocolVersion::V1_26_60).unwrap();
+        client.send(&request_batch).await.unwrap();
+
+        let settings_message = timeout(Duration::from_secs(5), client.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let settings_batch = BedrockBatch::decode(&settings_message.payload).unwrap();
+        assert_eq!(settings_batch.packets()[0].id, 143);
+        let mut reader = Reader::new(&settings_batch.packets()[0].payload);
+        let settings =
+            NetworkSettingsPacket::decode_payload(ProtocolVersion::V1_26_60, &mut reader)
+                .unwrap();
+        assert_eq!(settings.compression_algorithm, PacketCompressionAlgorithm::Zlib);
+        assert_eq!(settings.compression_threshold, 1);
+
+        let compression =
+            BatchCompression::negotiated(PacketCompressionAlgorithm::Zlib, 1);
+        let login = LoginPacket {
+            client_network_version: 2225,
+            tokens: milkyway_protocol::bedrock::LoginTokens {
+                identity: r#"{"AuthenticationType":0,"Token":"token","Certificate":"{"chain":[]}"}"#.to_owned(),
+                client: "client.jwt".to_owned(),
+            },
+        };
+        let login_batch = encode_packet(&login, ProtocolVersion::V1_26_60).unwrap();
+        client.send(&compression.encode(&login_batch).unwrap()).await.unwrap();
+
+        let disconnect_message = timeout(Duration::from_secs(5), client.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let disconnect_batch = BedrockBatch::decode(
+            &compression.decode(&disconnect_message.payload).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(disconnect_batch.packets()[0].id, 5);
+        let mut reader = Reader::new(&disconnect_batch.packets()[0].payload);
+        let disconnect =
+            DisconnectPacket::decode_payload(ProtocolVersion::V1_26_60, &mut reader).unwrap();
+        assert_eq!(disconnect.reason, 46);
+        assert_eq!(
+            disconnect.messages.unwrap().message,
+            "Client identity is not verified."
+        );
+
+        client.close().await;
+        shutdown.send(true).unwrap();
+        timeout(Duration::from_secs(5), task)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn shutdown_cancels_sessions_waiting_for_the_first_packet() {
+        let directory = tempdir().unwrap();
+        let mut config = ServerConfig::new(network_config(
+            directory.path().join("server_identity_key.pem"),
+        ));
+        config.login_timeout = Duration::from_secs(30);
+        let runtime = ServerRuntime::bind(config).await.unwrap();
+        let addr = runtime.local_addr();
+        let (shutdown, shutdown_rx) = watch::channel(false);
+        let task = tokio::spawn(runtime.run(shutdown_rx));
+        let client = connect(addr, "milkyway-runtime-shutdown").await;
+
+        shutdown.send(true).unwrap();
+        timeout(Duration::from_secs(5), task)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert!(client.is_closed());
+    }
+}
