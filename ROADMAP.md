@@ -6,6 +6,8 @@ This document is the source of truth for implementation order, scope, and milest
 
 ## Project principles
 
+- **Stability is the highest project priority.** Prefer correctness, bounded resource use, predictable failure behavior, security, and maintainability over feature count or short-term performance.
+- Treat every library and architecture choice as provisional. Compare actively maintained alternatives, inspect licenses and failure modes, and replace dependencies or designs whenever evidence shows a safer, more reliable option. Do not preserve a choice merely because implementation has started.
 - Implement the current Bedrock networking stack used by the target client versions. The current architecture targets **NetherNet over WebRTC**, not a new RakNet implementation. Revisit this only when compatibility research proves a version-specific transport change is required.
 - Keep networking, protocol, gameplay, and public API concerns separated.
 - Rust owns the server runtime and game implementation. Kotlin owns the public extension API. Use Java only where JVM interoperability requires it.
@@ -13,6 +15,8 @@ This document is the source of truth for implementation order, scope, and milest
 - Verify protocol behavior against authoritative documentation and working implementations. Avoid guessing packet layouts or authentication flows.
 - Build vertical slices that can be tested end-to-end. Do not count empty modules, placeholder methods, or untested scaffolding as completed work.
 - Keep resource limits, malformed-input handling, cancellation, and shutdown behavior explicit.
+- Every externally driven queue must be bounded or have an explicit, reviewed reason not to be. Define overload behavior instead of allowing memory growth to be implicit.
+- Pin or lock production dependencies, audit transitive dependencies and licenses, and test dependency upgrades before adopting them.
 - Preserve existing Git history. Do not amend, rebase, squash, or rewrite pushed commits. Batch each coherent implementation unit into one new Conventional Commit on main, unless a branch is explicitly requested.
 
 ## Current repository baseline
@@ -27,7 +31,7 @@ This document is the source of truth for implementation order, scope, and milest
 - [ ] A Bedrock client can complete the full connection and login flow.
 - [ ] A client can enter a world and perform basic gameplay.
 
-The existing Nethernet framing code is a protocol building block, not a functioning WebRTC transport. M1 now adds a dedicated adapter crate over the MIT-licensed MCBRS-NetherNet implementation, pinned to a reviewed revision. HTTP signaling, peer connection setup, ICE/STUN/TURN behavior, DTLS/SCTP data channels, and identity/authentication are delegated to that transport dependency; MilkyWay-owned integration and compatibility tests remain outstanding.
+The existing Nethernet framing code is a protocol building block, not a functioning WebRTC transport. M1 currently uses a dedicated adapter over the MIT-licensed MCBRS-NetherNet implementation, pinned to a reviewed revision. This is a provisional choice, not a permanent commitment. The Apache-2.0 bedrock-crustaceans/nethernet project is also being evaluated because its Sans-I/O core and Tokio adapter offer a useful separation of protocol state from runtime I/O. A replacement must pass MilkyWay-owned Bedrock compatibility, security, load, cancellation, and resource-bound tests before adoption. The adapter enforces a bounded queue and a hard cap on established/queued connections.
 
 ## Milestones
 
@@ -50,7 +54,7 @@ The existing Nethernet framing code is a protocol building block, not a function
 
 ### M1 — NetherNet transport
 
-**Priority: Next**
+**Priority: Active**
 
 Create a dedicated milkyway-network crate. Keep transport implementation separate from Bedrock packet definitions.
 
@@ -58,13 +62,14 @@ Implementation order:
 
 1. [x] Research and document the target Bedrock versions' NetherNet signaling and transport requirements.
 2. [x] Define the initial transport configuration, error, listener, and connection adapter types.
-3. [ ] Use the pinned MCBRS-NetherNet host implementation for HTTP signaling and identity/signaling until compatibility tests justify replacing it.
-4. [ ] Verify WebRTC ICE connectivity and DTLS/SCTP through MilkyWay-owned integration tests.
-5. [ ] Negotiate the ReliableDataChannel and UnreliableDataChannel channels.
-6. [ ] Integrate the existing NetherNet frame encoder/decoder with channel I/O.
-7. [ ] Implement connection timeout, disconnect, cancellation, and cleanup behavior.
-8. [ ] Add bounded per-connection queues and configurable resource limits.
-9. [ ] Add transport-level integration tests and diagnostics.
+3. [x] Add a bounded established-connection queue and hard connection cap; reject excess sessions instead of allowing unbounded queue growth.
+4. [ ] Re-evaluate MCBRS-NetherNet against alternative implementations, including the Sans-I/O bedrock-crustaceans/nethernet stack, before the transport API is considered stable.
+5. [ ] Verify WebRTC ICE connectivity and DTLS/SCTP through MilkyWay-owned integration tests.
+6. [ ] Negotiate the ReliableDataChannel and UnreliableDataChannel channels.
+7. [ ] Integrate the existing NetherNet frame encoder/decoder with channel I/O.
+8. [ ] Implement connection timeout, disconnect, cancellation, and cleanup behavior.
+9. [ ] Add bounded per-connection queues and configurable resource limits.
+10. [ ] Add transport-level integration tests and diagnostics.
 
 **Acceptance criteria**
 - Two local test peers can establish a WebRTC connection through the implemented signaling path.
@@ -184,10 +189,12 @@ Work only on M1 until its acceptance criteria are met. Do not start gameplay sys
 
 1. Audit current NetherNet framing and identify missing protocol behavior.
 2. Verify the target version's signaling, identity, ICE, and data-channel requirements against authoritative references and established implementations.
-3. [x] Select and pin the MIT-licensed MCBRS-NetherNet Rust transport after reviewing its API, dependencies, identity handling, limits, and end-to-end tests.
+3. [x] Select and pin the initial MIT-licensed MCBRS-NetherNet transport adapter; keep the choice provisional pending comparison with alternative implementations.
 4. [x] Add crates/milkyway-network as the MilkyWay-owned adapter around the transport dependency.
-5. Establish MilkyWay-owned local peer-to-peer integration tests before wiring transport into the FFI or Kotlin API.
-6. Integrate the working transport into milkyway::Server only after the transport crate passes its tests.
+5. [x] Add a local peer-to-peer integration test and verify it in CI.
+6. [x] Bound the established connection queue and enforce a configurable maximum connection count.
+7. Re-evaluate the transport dependency and run compatibility, overload, shutdown, and security tests before stabilizing the API.
+8. Integrate the verified transport into milkyway::Server only after the network crate's acceptance criteria pass.
 
 ## Definition of done
 

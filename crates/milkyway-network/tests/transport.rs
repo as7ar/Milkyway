@@ -13,7 +13,7 @@ async fn exchanges_messages_over_a_local_nethernet_connection() {
     config.identity_path = directory.path().join("server_identity_key.pem");
     config.transport.include_loopback_candidates = true;
 
-    let server = NetworkServer::bind(config).await.unwrap();
+    let mut server = NetworkServer::bind(config).await.unwrap();
     let client = NetherNetClient::new(NetherNetClientConfig {
         udp_bind_addrs: vec!["127.0.0.1:0".parse().unwrap()],
         include_loopback_candidates: true,
@@ -51,5 +51,23 @@ async fn exchanges_messages_over_a_local_nethernet_connection() {
 
     client_connection.close().await;
     server_connection.close().await;
-    server.shutdown();
+    server.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn rejects_zero_connection_capacity() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut config = NetworkConfig::new(
+        "127.0.0.1:0".parse().unwrap(),
+        ServerInfo::default(),
+    );
+    config.identity_path = directory.path().join("server_identity_key.pem");
+    config.max_connections = 0;
+
+    let result = NetworkServer::bind(config).await;
+
+    assert!(matches!(
+        result,
+        Err(milkyway_network::NetworkError::InvalidConfiguration(_))
+    ));
 }
