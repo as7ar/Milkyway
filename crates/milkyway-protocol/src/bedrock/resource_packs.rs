@@ -490,6 +490,25 @@ mod tests {
     }
 
     #[test]
+    fn resource_pack_response_matches_the_wire_discriminant_and_string() {
+        let packet = ResourcePackClientResponsePacket {
+            response: ResourcePackClientResponse::DownloadingFinished,
+        };
+        let mut writer = Writer::default();
+        packet
+            .encode_payload(ProtocolVersion::V1_26_70, &mut writer)
+            .unwrap();
+        assert_eq!(writer.as_slice(), &[2, 19, b'd', b'o', b'w', b'n', b'l', b'o', b'a', b'd', b'i', b'n', b'g', b'f', b'i', b'n', b'i', b's', b'h', b'e', b'd']);
+
+        let mut reader = Reader::new(&[1, 19, b'd', b'o', b'w', b'n', b'l', b'o', b'a', b'd', b'i', b'n', b'g', b'f', b'i', b'n', b'i', b's', b'h', b'e', b'd']);
+        assert!(ResourcePackClientResponsePacket::decode_payload(
+            ProtocolVersion::V1_26_70,
+            &mut reader
+        )
+        .is_err());
+    }
+
+    #[test]
     fn resource_pack_array_counts_are_bounded_before_allocation() {
         let mut writer = Writer::default();
         writer.write_bool(false).unwrap();
