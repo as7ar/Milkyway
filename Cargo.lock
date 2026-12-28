@@ -5,7 +5,13 @@ version = 4
 [[package]]
 name = "milkyway"
 version = "0.1.0"
-dependencies = ["milkyway-api", "milkyway-entity", "milkyway-protocol", "milkyway-scheduler", "milkyway-world"]
+dependencies = [
+ "milkyway-api",
+ "milkyway-entity",
+ "milkyway-protocol",
+ "milkyway-scheduler",
+ "milkyway-world",
+]
 
 [[package]]
 name = "milkyway-api"
@@ -18,7 +24,9 @@ version = "0.1.0"
 [[package]]
 name = "milkyway-ffi"
 version = "0.1.0"
-dependencies = ["milkyway"]
+dependencies = [
+ "milkyway",
+]
 
 [[package]]
 name = "milkyway-protocol"
