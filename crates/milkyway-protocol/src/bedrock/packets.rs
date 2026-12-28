@@ -14,7 +14,7 @@ pub enum PlayStatus {
     LoginFailedEditionMismatchVanillaToEdu = 6,
     LoginFailedServerFullSubClient = 7,
     LoginFailedEditorMismatchEditorToVanilla = 8,
-    LoginFailedVanillaToEditor = 9,
+    LoginFailedEditorMismatchVanillaToEditor = 9,
 }
 
 impl TryFrom<i32> for PlayStatus {
@@ -30,7 +30,7 @@ impl TryFrom<i32> for PlayStatus {
             6 => Ok(Self::LoginFailedEditionMismatchVanillaToEdu),
             7 => Ok(Self::LoginFailedServerFullSubClient),
             8 => Ok(Self::LoginFailedEditorMismatchEditorToVanilla),
-            9 => Ok(Self::LoginFailedVanillaToEditor),
+            9 => Ok(Self::LoginFailedEditorMismatchVanillaToEditor),
             value => Err(CodecError::UnsupportedEnumValue { type_name: "PlayStatus", value: value as u32 as u64 }),
         }
     }
@@ -78,6 +78,7 @@ impl BedrockPacketCodec for LoginPacket {
     const ID: u32 = LOGIN_PACKET_ID;
 
     fn encode_payload(&self, version: ProtocolVersion, writer: &mut Writer) -> Result<()> {
+        ensure_supported_version(version)?;
         if self.client_network_version != version.number() as i32 {
             return Err(CodecError::VersionFieldMismatch {
                 field: "client_network_version",
@@ -89,6 +90,7 @@ impl BedrockPacketCodec for LoginPacket {
     }
 
     fn decode_payload(version: ProtocolVersion, reader: &mut Reader<'_>) -> Result<Self> {
+        ensure_supported_version(version)?;
         let client_network_version = reader.read_i32_be()?;
         if client_network_version != version.number() as i32 {
             return Err(CodecError::VersionFieldMismatch {
@@ -110,11 +112,13 @@ pub struct PlayStatusPacket {
 impl BedrockPacketCodec for PlayStatusPacket {
     const ID: u32 = PLAY_STATUS_PACKET_ID;
 
-    fn encode_payload(&self, _version: ProtocolVersion, writer: &mut Writer) -> Result<()> {
+    fn encode_payload(&self, version: ProtocolVersion, writer: &mut Writer) -> Result<()> {
+        ensure_supported_version(version)?;
         writer.write_i32_be(self.status as i32)
     }
 
-    fn decode_payload(_version: ProtocolVersion, reader: &mut Reader<'_>) -> Result<Self> {
+    fn decode_payload(version: ProtocolVersion, reader: &mut Reader<'_>) -> Result<Self> {
+        ensure_supported_version(version)?;
         let status = PlayStatus::try_from(reader.read_i32_be()?)?;
         ensure_consumed(reader)?;
         Ok(Self { status })
@@ -126,10 +130,12 @@ pub struct RequestNetworkSettingsPacket { pub client_network_version: i32 }
 
 impl BedrockPacketCodec for RequestNetworkSettingsPacket {
     const ID: u32 = REQUEST_NETWORK_SETTINGS_PACKET_ID;
-    fn encode_payload(&self, _version: ProtocolVersion, writer: &mut Writer) -> Result<()> {
+    fn encode_payload(&self, version: ProtocolVersion, writer: &mut Writer) -> Result<()> {
+        ensure_supported_version(version)?;
         writer.write_i32_be(self.client_network_version)
     }
-    fn decode_payload(_version: ProtocolVersion, reader: &mut Reader<'_>) -> Result<Self> {
+    fn decode_payload(version: ProtocolVersion, reader: &mut Reader<'_>) -> Result<Self> {
+        ensure_supported_version(version)?;
         let packet = Self { client_network_version: reader.read_i32_be()? };
         ensure_consumed(reader)?;
         Ok(packet)
@@ -150,9 +156,7 @@ impl BedrockPacketCodec for NetworkSettingsPacket {
     const ID: u32 = NETWORK_SETTINGS_PACKET_ID;
 
     fn encode_payload(&self, version: ProtocolVersion, writer: &mut Writer) -> Result<()> {
-        if ProtocolVersion::from_number(version.number()).is_none() {
-            return Err(CodecError::UnsupportedProtocolVersion(version.number()));
-        }
+        ensure_supported_version(version)?;
         let has_profile = version.number() >= ProtocolVersion::V1_26_70.number();
         if has_profile != self.sctp_recovery_profile.is_some() {
             return Err(CodecError::VersionFieldMismatch { field: "sctp_recovery_profile", protocol: version.number() });
@@ -183,6 +187,13 @@ impl BedrockPacketCodec for NetworkSettingsPacket {
         ensure_consumed(reader)?;
         Ok(Self { compression_threshold, compression_algorithm, client_throttle_enabled, client_throttle_threshold, client_throttle_scalar, sctp_recovery_profile })
     }
+}
+
+fn ensure_supported_version(version: ProtocolVersion) -> Result<()> {
+    if ProtocolVersion::from_number(version.number()).is_none() {
+        return Err(CodecError::UnsupportedProtocolVersion(version.number()));
+    }
+    Ok(())
 }
 
 fn ensure_consumed(reader: &Reader<'_>) -> Result<()> {
