@@ -13,6 +13,7 @@ pub const SUB_CHUNK_VOLUME: usize = 16 * 16 * 16;
 pub const MAX_WORLD_NAME_BYTES: usize = 64;
 pub const DEFAULT_MAX_LOADED_CHUNKS: usize = 4096;
 pub const MAX_BLOCK_PALETTE_ENTRIES: usize = SUB_CHUNK_VOLUME;
+pub const MAX_NETWORK_SUB_CHUNK_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct BlockStateId(pub u32);
@@ -309,6 +310,16 @@ fn write_packed(words: &mut [u64], bits_per_block: u8, index: usize, value: u64)
     }
 }
 
+#[derive(Debug, thiserror::Error, Clone, PartialEq, Eq)]
+pub enum ChunkSerializationError {
+    #[error("block state {0:?} has no runtime ID for this protocol")]
+    MissingRuntimeId(BlockStateId),
+    #[error("sub-chunk serialization exceeded its size limit")]
+    SizeLimitExceeded,
+    #[error(transparent)]
+    World(#[from] WorldError),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SubChunk {
     section_y: i8,
@@ -329,6 +340,82 @@ impl SubChunk {
 
     pub const fn non_air_blocks(&self) -> usize {
         self.blocks.non_air_blocks()
+    }
+
+    pub fn encode_network<F>(
+        &self,
+        mut resolve_runtime_id: F,
+    ) -> Result<Vec<u8>, ChunkSerializationError>
+    where
+        F: FnMut(BlockStateId) -> Option<u32>,
+    {
+        let mut palette = vec![BlockStateId::AIR];
+        let mut palette_lookup = HashMap::new();
+        palette_lookup.insert(BlockStateId::AIR, 0u16);
+        let mut indices = vec![0u16; SUB_CHUNK_VOLUME];
+
+        for network_index in 0..SUB_CHUNK_VOLUME {
+            let local_x = (network_index / 256) as u8;
+            let local_z = ((network_index / 16) % 16) as u8;
+            let local_y = (network_index % 16) as u8;
+            let internal_index = Self::index(local_x, local_y, local_z)?;
+            let state = self.blocks.get_block(internal_index)?;
+            let palette_index = match palette_lookup.get(&state) {
+                Some(index) => *index,
+                None => {
+                    if palette.len() >= MAX_BLOCK_PALETTE_ENTRIES {
+                        return Err(ChunkSerializationError::SizeLimitExceeded);
+                    }
+                    let index = palette.len() as u16;
+                    palette.push(state);
+                    palette_lookup.insert(state, index);
+                    index
+                }
+            };
+            indices[network_index] = palette_index;
+        }
+
+        let mut runtime_palette = Vec::with_capacity(palette.len());
+        for state in palette {
+            runtime_palette.push(
+                resolve_runtime_id(state)
+                    .ok_or(ChunkSerializationError::MissingRuntimeId(state))?,
+            );
+        }
+
+        let bits_per_index = network_bits_for_palette(runtime_palette.len());
+        let mut output = Vec::with_capacity(1024);
+        output.push(9);
+        output.push(1);
+        output.push(self.section_y as u8);
+        output.push((bits_per_index << 1) | 1);
+
+        if bits_per_index != 0 {
+            let entries_per_word = 32 / usize::from(bits_per_index);
+            let word_count = SUB_CHUNK_VOLUME.div_ceil(entries_per_word);
+            for word_index in 0..word_count {
+                let mut word = 0u32;
+                for entry in 0..entries_per_word {
+                    let index = word_index * entries_per_word + entry;
+                    if index >= SUB_CHUNK_VOLUME {
+                        break;
+                    }
+                    let shift = entry * usize::from(bits_per_index);
+                    word |= u32::from(indices[index]) << shift;
+                }
+                output.extend_from_slice(&word.to_le_bytes());
+            }
+            write_var_u32(&mut output, runtime_palette.len() as u32);
+        }
+
+        for runtime_id in runtime_palette {
+            write_var_u32(&mut output, runtime_id);
+        }
+
+        if output.len() > MAX_NETWORK_SUB_CHUNK_BYTES {
+            return Err(ChunkSerializationError::SizeLimitExceeded);
+        }
+        Ok(output)
     }
 
     pub fn block_storage(&self) -> &BlockStorage {
@@ -363,6 +450,28 @@ impl SubChunk {
     }
 }
 
+fn network_bits_for_palette(palette_len: usize) -> u8 {
+    match palette_len {
+        0..=1 => 0,
+        2..=2 => 1,
+        3..=4 => 2,
+        5..=8 => 3,
+        9..=16 => 4,
+        17..=32 => 5,
+        33..=64 => 6,
+        65..=256 => 8,
+        _ => 16,
+    }
+}
+
+fn write_var_u32(output: &mut Vec<u8>, mut value: u32) {
+    while value >= 0x80 {
+        output.push((value as u8) | 0x80);
+        value >>= 7;
+    }
+    output.push(value as u8);
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChunkColumn {
     position: ChunkPos,
@@ -385,6 +494,19 @@ impl ChunkColumn {
 
     pub const fn revision(&self) -> u64 {
         self.revision
+    }
+
+    pub fn encode_network_subchunks<F>(
+        &self,
+        mut resolve_runtime_id: F,
+    ) -> Result<Vec<Vec<u8>>, ChunkSerializationError>
+    where
+        F: FnMut(BlockStateId) -> Option<u32>,
+    {
+        self.sections
+            .values()
+            .map(|section| section.encode_network(|state| resolve_runtime_id(state)))
+            .collect()
     }
 
     pub fn sections(&self) -> impl Iterator<Item = &SubChunk> {
@@ -638,6 +760,47 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn encodes_air_sub_chunks_using_the_uniform_runtime_palette() {
+        let sub_chunk = SubChunk::new(-4);
+        let bytes = sub_chunk
+            .encode_network(|state| (state == BlockStateId::AIR).then_some(0))
+            .unwrap();
+        assert_eq!(bytes, vec![9, 1, 0xFC, 1, 0]);
+    }
+
+    #[test]
+    fn encodes_runtime_palette_words_in_bedrock_xzy_order() {
+        let mut sub_chunk = SubChunk::new(0);
+        sub_chunk.set_block(1, 2, 3, BlockStateId(42)).unwrap();
+        let bytes = sub_chunk
+            .encode_network(|state| match state {
+                BlockStateId::AIR => Some(0),
+                BlockStateId(42) => Some(99),
+                _ => None,
+            })
+            .unwrap();
+
+        assert_eq!(&bytes[..4], &[9, 1, 0, 3]);
+        let word_offset = 4 + 9 * 4;
+        let word = u32::from_le_bytes(bytes[word_offset..word_offset + 4].try_into().unwrap());
+        assert_eq!(word, 1 << 18);
+        assert_eq!(bytes.len(), 519);
+        assert_eq!(&bytes[516..], &[2, 0, 99]);
+    }
+
+    #[test]
+    fn rejects_unmapped_runtime_block_states() {
+        let mut sub_chunk = SubChunk::new(0);
+        sub_chunk.set_block(0, 0, 0, BlockStateId(1234)).unwrap();
+        assert_eq!(
+            sub_chunk.encode_network(|state| {
+                (state == BlockStateId::AIR).then_some(0)
+            }),
+            Err(ChunkSerializationError::MissingRuntimeId(BlockStateId(1234)))
+        );
+    }
 
     #[test]
     fn block_palette_repacking_preserves_entries_across_word_boundaries() {
