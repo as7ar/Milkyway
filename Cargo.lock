@@ -1390,7 +1390,9 @@ dependencies = [
 [[package]]
 name = "milkyway-scheduler"
 version = "0.1.0"
-
+dependencies = [
+ "thiserror",
+]
 [[package]]
 name = "milkyway-world"
 version = "0.1.0"
