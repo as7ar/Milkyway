@@ -57,6 +57,9 @@ async fn exchanges_reliable_unreliable_and_fragmented_messages() {
     assert_eq!(message.channel, Channel::Unreliable);
     assert_eq!(message.payload.as_ref(), b"client-unreliable");
 
+    let oversized_unreliable = vec![0xFF; 128 * 1024];
+    assert!(client_connection.send_unreliable(&oversized_unreliable).await.is_err());
+
     server_connection.send(b"server-reliable").await.unwrap();
     let message = tokio::time::timeout(Duration::from_secs(5), client_connection.recv())
         .await

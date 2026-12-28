@@ -70,7 +70,7 @@ Implementation order:
 8. [x] Delegate NetherNet framing, fragmentation, and reassembly to the selected transport; keep the Bedrock protocol layer above transport payloads.
 9. [ ] Complete timeout, disconnect, cancellation, and cleanup verification; connection-cap recovery, failed-auth rejection, and signaling shutdown are now covered by integration tests.
 10. [x] Delegate bounded per-connection queues, byte budgets, and message-size limits to the selected transport; expose its resource configuration.
-11. [ ] Add transport-level integration tests and diagnostics.
+11. [x] Add transport-level integration tests for reliable/unreliable delivery, fragmentation, admission limits, authentication rejection, shutdown, and oversized unreliable payload rejection; add structured admission diagnostics.
 
 **Acceptance criteria**
 - Two local test peers can establish a WebRTC connection through the implemented signaling path.
