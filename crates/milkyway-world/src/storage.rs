@@ -464,7 +464,7 @@ mod tests {
             Err(StorageError::InvalidFormat("chunk checksum mismatch"))
         ));
 
-        tokio::fs::write(&path, encode_chunk(&chunk).unwrap())
+        tokio::fs::write(&storage.chunk_path(ChunkPos::new(2, 2)), encode_chunk(&chunk).unwrap())
             .await
             .unwrap();
         assert!(matches!(
