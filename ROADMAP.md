@@ -26,12 +26,12 @@ This document is the source of truth for implementation order, scope, and milest
 - [x] Rust FFI exports server start, stop, and running-state functions.
 - [x] FassionFruit is configured to build/package the native library and generate JVM bindings.
 - [x] Initial Bedrock batch codec exists.
-- [x] NetherNet data-channel labels and message framing/reassembly exist.
+- [x] NetherNet framing prototype reviewed and superseded by the selected transport's framing and reassembly implementation; no duplicate framing layer is used.
 - [ ] The server runtime owns a real network transport and active connection lifecycle.
 - [ ] A Bedrock client can complete the full connection and login flow.
 - [ ] A client can enter a world and perform basic gameplay.
 
-The existing Nethernet framing code is a protocol building block, not a functioning WebRTC transport. M1 currently uses a dedicated adapter over the MIT-licensed MCBRS-NetherNet implementation, pinned to a reviewed revision. This is a provisional choice, not a permanent commitment. The Apache-2.0 bedrock-crustaceans/nethernet project is also being evaluated because its Sans-I/O core and Tokio adapter offer a useful separation of protocol state from runtime I/O, and it has dedicated HTTP signaling integration tests. However, the inspected project version is 0.1.1 and the reviewed evidence does not yet establish the same retail Bedrock client result recorded by MCBRS-NetherNet. The current MCBRS revision records a successful retail Bedrock connection through identity validation, signed answer acceptance, data-channel establishment, and receipt of RequestNetworkSettings (protocol 2225). Therefore MCBRS remains the provisional choice based on client-compatibility evidence, not familiarity. A replacement must demonstrate at least equivalent retail-client compatibility plus stronger security, load, cancellation, and resource-bound behavior before adoption. The adapter enforces a bounded queue and a hard cap on established/queued connections.
+The initial in-house NetherNet framing prototype has been removed from the protocol crate because the transport dependency already owns framing, fragmentation, and reassembly. Keeping two implementations would create unnecessary protocol drift. M1 currently uses a dedicated adapter over the MIT-licensed MCBRS-NetherNet implementation, pinned to a reviewed revision. This is a provisional choice, not a permanent commitment. The Apache-2.0 bedrock-crustaceans/nethernet project is also being evaluated because its Sans-I/O core and Tokio adapter offer a useful separation of protocol state from runtime I/O, and it has dedicated HTTP signaling integration tests. However, the inspected project version is 0.1.1 and the reviewed evidence does not yet establish the same retail Bedrock client result recorded by MCBRS-NetherNet. The current MCBRS revision records a successful retail Bedrock connection through identity validation, signed answer acceptance, data-channel establishment, and receipt of RequestNetworkSettings (protocol 2225). Therefore MCBRS remains the provisional choice based on client-compatibility evidence, not familiarity. A replacement must demonstrate at least equivalent retail-client compatibility plus stronger security, load, cancellation, and resource-bound behavior before adoption. The adapter enforces a bounded queue and a hard cap on established/queued connections.
 
 ## Milestones
 
@@ -66,7 +66,7 @@ Implementation order:
 4. [ ] Re-evaluate MCBRS-NetherNet against alternative implementations, including the Sans-I/O bedrock-crustaceans/nethernet stack, before the transport API is considered stable.
 5. [x] Verify local WebRTC ICE connectivity and DTLS/SCTP through a MilkyWay-owned integration test.
 6. [x] Negotiate and verify the ReliableDataChannel and UnreliableDataChannel channels.
-7. [x] Verify reliable-channel fragmentation and reassembly through the transport integration test.
+7. [x] Delegate NetherNet framing, fragmentation, and reassembly to the selected transport; keep the Bedrock protocol layer above transport payloads.
 8. [ ] Implement connection timeout, disconnect, cancellation, and cleanup behavior.
 9. [ ] Add bounded per-connection queues and configurable resource limits.
 10. [ ] Add transport-level integration tests and diagnostics.
