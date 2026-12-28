@@ -299,16 +299,16 @@ impl EntityRegistry {
         if entity.lifecycle != EntityLifecycle::Created {
             return Err(EntityError::InvalidLifecycleTransition);
         }
-        if self.entities.len() >= self.max_entities {
-            return Err(EntityError::EntityLimitExceeded {
-                limit: self.max_entities,
-            });
-        }
         if self.entities.contains_key(&entity.id) {
             return Err(EntityError::DuplicateEntityId(entity.id));
         }
         if self.runtime_ids.contains_key(&entity.runtime_id) {
             return Err(EntityError::DuplicateRuntimeId(entity.runtime_id));
+        }
+        if self.entities.len() >= self.max_entities {
+            return Err(EntityError::EntityLimitExceeded {
+                limit: self.max_entities,
+            });
         }
 
         entity.lifecycle = EntityLifecycle::Spawned;
@@ -379,10 +379,14 @@ mod tests {
         registry.insert(entity(1, 100)).unwrap();
         assert_eq!(
             registry.insert(entity(1, 200)),
-            Err(EntityError::EntityLimitExceeded { limit: 1 })
+            Err(EntityError::DuplicateEntityId(EntityId(1)))
         );
         assert_eq!(
             registry.insert(entity(2, 100)),
+            Err(EntityError::DuplicateRuntimeId(EntityRuntimeId(100)))
+        );
+        assert_eq!(
+            registry.insert(entity(3, 300)),
             Err(EntityError::EntityLimitExceeded { limit: 1 })
         );
     }
