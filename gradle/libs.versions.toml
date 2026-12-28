@@ -1,9 +1,9 @@
 [versions]
-kotlin = "2.4.21"
-shadow = "9.6.1"
+fassionfruit = "0.6.1"
 toolchain = "1.0.0"
 
+[libraries]
+fassionfruit = { module = "io.github.fassionfruit:core", version.ref = "fassionfruit" }
+
 [plugins]
-kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
-shadow = { id = "com.gradleup.shadow", version.ref = "shadow" }
 gradle-toolchain = { id = "org.gradle.toolchains.foojay-resolver-convention", version.ref = "toolchain" }

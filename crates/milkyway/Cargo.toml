@@ -2,5 +2,11 @@
 name = "milkyway"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [dependencies]
+milkyway-api.workspace = true
+milkyway-entity.workspace = true
+milkyway-protocol.workspace = true
+milkyway-scheduler.workspace = true
+milkyway-world.workspace = true
