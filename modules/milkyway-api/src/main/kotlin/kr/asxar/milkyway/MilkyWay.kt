@@ -2,15 +2,20 @@ package kr.asxar.milkyway
 
 import kr.asxar.milkyway.internal.MilkyWayNative
 
+/**
+ * allowUnauthenticated bypasses transport identity verification only.
+ * Login remains fail-closed until the authentication milestone is complete.
+ * Never enable this on a public interface.
+ */
 data class ServerConfig(
+    val allowUnauthenticated: Boolean,
     val bindAddress: String = "0.0.0.0:19132",
     val identityPath: String = "data/nethernet/server_identity_key.pem",
-    val allowUnauthenticated: Boolean = false,
 )
 
 object MilkyWay {
     @JvmStatic
-    fun start(config: ServerConfig = ServerConfig()) {
+    fun start(config: ServerConfig) {
         check(
             MilkyWayNative.milkyway_start_with_config(
                 config.bindAddress,

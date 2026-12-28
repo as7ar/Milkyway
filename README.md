@@ -41,7 +41,22 @@ java --enable-native-access=ALL-UNNAMED ...
 
 Modern Bedrock clients use NetherNet, a WebRTC-based transport. milkyway-network wraps the pinned MCBRS-NetherNet implementation and provides HTTP signaling, peer connections, bounded connection queues, connection caps, and shutdown handling. Client identity verification is fail-closed and pluggable; production verifier setup and login authentication are still being integrated.
 
-milkyway-protocol currently has wire-codec coverage for Bedrock 1.26.60 (protocol 2225) and 1.26.70 (protocol 2259). It includes versioned network settings, bounded batch compression, login token framing, handshake and disconnect packet codecs. This is protocol codec coverage, not a claim that a retail client can complete login yet. See docs/protocol-support.md and ROADMAP.md.
+milkyway-protocol currently has wire-codec coverage for Bedrock 1.26.60 (protocol 2225) and 1.26.70 (protocol 2259). It includes versioned network settings, bounded batch compression, login token framing, handshake and disconnect packet codecs. The async server runtime accepts concurrent sessions, negotiates NetworkSettings, parses Login, and fails closed until authentication is integrated. The Kotlin API starts and stops this runtime through FassionFruit-generated FFM bindings.
+
+For local transport testing only:
+
+```kotlin
+MilkyWay.start(
+    ServerConfig(
+        allowUnauthenticated = true,
+        bindAddress = "127.0.0.1:19132"
+    )
+)
+```
+
+allowUnauthenticated bypasses transport identity verification; it does not enable player login. Login is still rejected until M4. Never enable this on a public interface. The default server identity key is stored at data/nethernet/server_identity_key.pem and can be relocated with ServerConfig.identityPath.
+
+This is protocol codec and pre-auth runtime coverage, not a claim that a retail client can complete login yet. See docs/protocol-support.md and ROADMAP.md.
 
 ## References
 

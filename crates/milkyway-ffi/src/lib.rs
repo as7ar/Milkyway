@@ -148,3 +148,40 @@ pub extern "C" fn milkyway_bound_port() -> u32 {
     let state = server().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     state.as_ref().map(|handle| u32::from(handle.local_addr.port())).unwrap_or(0)
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::CString;
+    use tempfile::tempdir;
+
+    #[test]
+    fn starts_and_stops_runtime_through_ffi() {
+        let directory = tempdir().unwrap();
+        let bind_address = CString::new("127.0.0.1:0").unwrap();
+        let identity_path = CString::new(
+            directory
+                .path()
+                .join("server_identity_key.pem")
+                .to_string_lossy()
+                .as_bytes(),
+        )
+        .unwrap();
+
+        let result = unsafe {
+            milkyway_start_with_config(
+                bind_address.as_ptr(),
+                identity_path.as_ptr(),
+                1,
+            )
+        };
+        assert_eq!(result, 0);
+        assert_eq!(milkyway_is_running(), 1);
+        assert_ne!(milkyway_bound_port(), 0);
+
+        assert_eq!(milkyway_stop(), 0);
+        assert_eq!(milkyway_is_running(), 0);
+        assert_eq!(milkyway_bound_port(), 0);
+    }
+}

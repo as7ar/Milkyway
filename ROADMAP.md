@@ -107,21 +107,24 @@ Compression framing is disabled before negotiation. After `NetworkSettings`, eac
 
 ### M3 — Server networking and connection lifecycle
 
-**Priority: Active**
+**Status: Complete (pre-authentication transport and session runtime; authentication is M4)**
 
-- [ ] Integrate milkyway-network into the server runtime.
-- [ ] Add listener/server configuration and graceful startup/shutdown.
-- [ ] Track connection states from transport establishment through login and disconnect.
-- [ ] Add connection limits, idle timeouts, and per-IP/per-session resource limits where appropriate.
-- [ ] Add structured connection events and useful operational logging.
-- [ ] Expose stable lifecycle hooks internally without coupling the transport to gameplay.
+- [x] Integrate milkyway-network into the async server runtime.
+- [x] Add listener configuration and FFI/Kotlin startup and shutdown controls.
+- [x] Track transport, NetworkSettings, Login-pending, and disconnect transitions per connection.
+- [x] Enforce connection caps, bounded incoming queues, login/idle deadlines, and per-session task ownership.
+- [x] Add structured connection lifecycle logging without exposing tokens.
+- [x] Stop accepts, close sessions, join tasks, and abort only after a bounded shutdown grace period.
 
 **Acceptance criteria**
 - The server accepts multiple concurrent transport connections.
 - Each connection has isolated state and bounded resources.
 - Shutdown closes listeners, sessions, tasks, and channels cleanly.
+- FFI and Kotlin lifecycle controls start and stop the same server runtime.
 
 ### M4 — Authentication and Bedrock login
+
+**Priority: Active**
 
 - [ ] Implement the target version's login state machine using the completed packet codecs.
 - [ ] Verify the NetherNet GameServerToken against Mojang JWKS and bind it to the signaling identity.
@@ -193,15 +196,15 @@ Implement the public API in modules/milkyway-api and the runtime/loader in a sep
 
 ## Immediate execution plan
 
-M1 transport and M2 wire-codec foundations are complete. M3 is active. Integrate the transport into the server runtime before expanding gameplay or the public plugin API.
+M1 transport, M2 protocol codecs, and M3 pre-authentication runtime are complete. M4 is active. Do not expand gameplay or the public plugin API until a retail Bedrock client can complete authenticated login.
 
-1. [ ] Integrate milkyway-network into milkyway::Server with explicit ownership of the listener and accepted sessions.
-2. [ ] Add a bounded per-session packet inbox and a single owner for each connection's state.
-3. [ ] Implement transport-connected, network-settings, login-pending, authenticated, and disconnected state transitions.
-4. [ ] Add handshake/login deadlines, idle timeouts, cancellation, and deterministic session cleanup.
-5. [ ] Make shutdown stop accepts, reject new sessions, close queued and active connections, and join all runtime tasks.
-6. [ ] Add concurrent-session, overload, timeout, cancellation, and shutdown integration tests.
-7. Defer JWT validation and the full Bedrock login exchange to M4; keep the M3 runtime fail-closed until an authenticator is configured.
+1. [ ] Implement a fail-closed Mojang GameServerToken verifier using the official JWKS and bounded key refresh.
+2. [ ] Bind the verified NetherNet signaling identity to the Login identity envelope.
+3. [ ] Verify the client-data JWT with the authenticated P-384 client public key and validate required claims.
+4. [ ] Generate the ServerToClientHandshake WebToken and validate the ClientToServerHandshake transition.
+5. [ ] Confirm packet-encryption behavior over NetherNet with a retail client; DTLS already protects the transport.
+6. [ ] Send LoginSuccess only after every authentication and handshake check passes.
+7. [ ] Add retail-client login tests and keep all token material out of ordinary logs.
 
 ## Definition of done
 

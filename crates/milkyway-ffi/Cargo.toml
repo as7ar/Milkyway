@@ -11,3 +11,6 @@ crate-type = ["cdylib", "rlib"]
 milkyway.workspace = true
 
 tokio = { version = "1", features = ["rt-multi-thread", "sync"] }
+
+[dev-dependencies]
+tempfile = "3"
