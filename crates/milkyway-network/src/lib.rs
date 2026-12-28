@@ -7,6 +7,8 @@ use std::sync::Arc;
 use tokio::sync::{mpsc, watch, OwnedSemaphorePermit, Semaphore};
 use tokio::task::JoinHandle;
 
+pub use mcbrs_nethernet::identity::jose::Jwt;
+
 pub use mcbrs_nethernet::{
     Authorizer, Channel, ClientAuth, ClientIdentity, IceServer, JoinRequest, JwkSetVerifier,
     Message, NetherNetConfig, ServerInfo, TokenVerifier,

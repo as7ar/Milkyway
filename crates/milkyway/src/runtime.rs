@@ -2,10 +2,10 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use milkyway_auth::{AuthError, MojangTokenVerifier};
-use milkyway_network::{Channel, ClientAuth, Message, NetworkConfig, NetworkConnection, NetworkError, NetworkServer};
+use milkyway_network::{Channel, ClientAuth, ClientIdentity, Jwt, Message, NetworkConfig, NetworkConnection, NetworkError, NetworkServer, TokenVerifier};
 use milkyway_protocol::bedrock::{
     BatchCompression, BatchError, BedrockBatch, BedrockPacket, CodecError, CompressionError,
-    DisconnectMessages, DisconnectPacket, LoginPacket, NetworkSettingsPacket,
+    DisconnectMessages, DisconnectPacket, LoginAuthenticationType, LoginPacket, NetworkSettingsPacket,
     PacketCompressionAlgorithm, ProtocolVersion, Reader, RequestNetworkSettingsPacket,
     SctpRecoveryProfile, Writer, BedrockPacketCodec,
 };
@@ -70,12 +70,12 @@ impl ServerConfig {
     }
 }
 
-#[derive(Debug)]
 pub struct ServerRuntime {
     network: NetworkServer,
     config: ServerConfig,
     auth_refresh_shutdown: Option<watch::Sender<bool>>,
     auth_refresh_task: Option<tokio::task::JoinHandle<()>>,
+    auth_verifier: Option<std::sync::Arc<dyn TokenVerifier>>,
 }
 
 impl ServerRuntime {
@@ -104,6 +104,13 @@ impl ServerRuntime {
             network_config.transport.client_auth = ClientAuth::Required(verifier.clone());
         }
 
+        let auth_verifier = match &network_config.transport.client_auth {
+            ClientAuth::Required(verifier) | ClientAuth::Optional(verifier) => {
+                Some(verifier.clone())
+            }
+            ClientAuth::Disabled => None,
+        };
+
         let network = NetworkServer::bind(network_config).await?;
         let (auth_refresh_shutdown, auth_refresh_task) = match verifier {
             Some(verifier) => {
@@ -117,6 +124,7 @@ impl ServerRuntime {
             config,
             auth_refresh_shutdown,
             auth_refresh_task,
+            auth_verifier,
         })
     }
 
@@ -131,6 +139,7 @@ impl ServerRuntime {
             login_timeout: self.config.login_timeout,
             idle_timeout: self.config.idle_timeout,
             compression_threshold: self.config.compression_threshold,
+            auth_verifier: self.auth_verifier.clone(),
         };
 
         if *shutdown.borrow() {
@@ -198,11 +207,12 @@ impl ServerRuntime {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 struct SessionConfig {
     login_timeout: Duration,
     idle_timeout: Duration,
     compression_threshold: u16,
+    auth_verifier: Option<std::sync::Arc<dyn TokenVerifier>>,
 }
 
 async fn handle_connection(
@@ -385,25 +395,128 @@ async fn run_login_exchange(
             return Ok(());
         }
     };
-    if login.tokens.parse_identity_envelope().is_err() {
-        send_disconnect(
-            connection,
-            version,
-            53,
-            "Invalid login identity envelope.",
-            Some(&compression),
-        )
-        .await?;
-        return Ok(());
+    let authenticated = match authenticate_login(
+        &login,
+        connection.identity(),
+        config.auth_verifier.as_deref(),
+    ) {
+        Ok(authenticated) => authenticated,
+        Err(reason) => {
+            send_disconnect(connection, version, 46, reason, Some(&compression)).await?;
+            return Ok(());
+        }
+    };
+
+    tracing::info!(
+        xuid = %authenticated.xuid,
+        display_name = ?authenticated.display_name,
+        "Bedrock player identity and client data verified"
+    );
+    send_disconnect(
+        connection,
+        version,
+        46,
+        "Authentication succeeded, but world initialization is not implemented yet.",
+        Some(&compression),
+    )
+    .await?;
+    Ok(())
+}
+
+const MOJANG_IDP_DOMAIN: &str = "authorization.franchise.minecraft-services.net";
+
+struct AuthenticatedLogin {
+    xuid: String,
+    display_name: Option<String>,
+}
+
+fn authenticate_login(
+    login: &LoginPacket,
+    connection_identity: Option<&ClientIdentity>,
+    verifier: Option<&dyn TokenVerifier>,
+) -> std::result::Result<AuthenticatedLogin, &'static str> {
+    let identity = connection_identity.ok_or("Client identity is not verified.")?;
+    if !identity.domain.eq_ignore_ascii_case(MOJANG_IDP_DOMAIN) {
+        return Err("Client identity provider is not trusted.");
     }
 
-    let reason = if connection.identity().is_none() {
-        "Client identity is not verified."
-    } else {
-        "Login token binding is not implemented yet."
-    };
-    send_disconnect(connection, version, 46, reason, Some(&compression)).await?;
-    Ok(())
+    let verifier = verifier.ok_or("Login authentication verifier is unavailable.")?;
+    let envelope = login
+        .tokens
+        .parse_identity_envelope()
+        .map_err(|_| "Invalid login identity envelope.")?;
+    if envelope.authentication_type != LoginAuthenticationType::Full || envelope.token.is_empty() {
+        return Err("Only full authenticated Bedrock accounts are supported.");
+    }
+
+    let claims = verifier
+        .verify(&envelope.token)
+        .map_err(|_| "Login GameServerToken validation failed.")?;
+    if claims.get("cpk") != identity.claims.get("cpk") {
+        return Err("Login token does not match the authenticated signaling identity.");
+    }
+
+    let xuid = claim_string(&claims, &["xuid", "xid"])
+        .ok_or("Login GameServerToken is missing the Xbox user ID.")?;
+    if identity.xuid().as_deref() != Some(xuid.as_str()) {
+        return Err("Login token belongs to a different Xbox account.");
+    }
+
+    let display_name = claim_string(&claims, &["xname", "displayName", "gamertag", "name"]);
+    if let Some(display_name) = &display_name {
+        if identity.display_name().as_deref() != Some(display_name.as_str()) {
+            return Err("Login token display name does not match the signaling identity.");
+        }
+    }
+
+    let client_jwt = Jwt::parse(&login.tokens.client)
+        .map_err(|_| "Invalid client-data JWT.")?;
+    if client_jwt.alg() != identity.public_key.alg() {
+        return Err("Client-data JWT uses an unexpected signature algorithm.");
+    }
+    client_jwt
+        .verify_signature(&identity.public_key)
+        .map_err(|_| "Client-data JWT signature is invalid.")?;
+    client_jwt
+        .validate_time(60)
+        .map_err(|_| "Client-data JWT is expired or not active yet.")?;
+    if client_jwt
+        .numeric_date("exp")
+        .map_err(|_| "Client-data JWT has an invalid expiration.")?
+        .is_none()
+    {
+        return Err("Client-data JWT is missing its expiration.");
+    }
+
+    Ok(AuthenticatedLogin {
+        xuid,
+        display_name,
+    })
+}
+
+fn claim_string(claims: &serde_json::Value, names: &[&str]) -> Option<String> {
+    fn find(object: &serde_json::Value, name: &str) -> Option<String> {
+        let map = object.as_object()?;
+        map.iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+            .and_then(|(_, value)| match value {
+                serde_json::Value::String(value) => Some(value.clone()),
+                serde_json::Value::Number(value) => Some(value.to_string()),
+                _ => None,
+            })
+    }
+
+    for name in names {
+        if let Some(value) = find(claims, name) {
+            return Some(value);
+        }
+    }
+    let extra_data = claims
+        .as_object()?
+        .iter()
+        .find(|(key, _)| key.eq_ignore_ascii_case("extraData"))
+        .map(|(_, value)| value)?;
+    names.iter().find_map(|name| find(extra_data, name))
 }
 
 async fn receive_message_or_disconnect(
