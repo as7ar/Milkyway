@@ -1353,7 +1353,7 @@ name = "milkyway-protocol"
 version = "0.1.0"
 dependencies = [
  "flate2",
- "snap",
+ "snap", "serde_json",
 ]
 
 [[package]]

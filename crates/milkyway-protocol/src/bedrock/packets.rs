@@ -68,7 +68,139 @@ impl TryFrom<u8> for SctpRecoveryProfile {
     }
 }
 
+
 pub const MAX_LOGIN_TOKENS_SIZE: usize = DEFAULT_MAX_STRING_SIZE * 2 + 8;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum LoginAuthenticationType {
+    Full = 0,
+    Guest = 1,
+    SelfSigned = 2,
+}
+
+impl TryFrom<u64> for LoginAuthenticationType {
+    type Error = CodecError;
+
+    fn try_from(value: u64) -> Result<Self> {
+        match value {
+            0 => Ok(Self::Full),
+            1 => Ok(Self::Guest),
+            2 => Ok(Self::SelfSigned),
+            value => Err(CodecError::UnsupportedEnumValue {
+                type_name: "LoginAuthenticationType",
+                value,
+            }),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoginIdentityEnvelope {
+    pub authentication_type: LoginAuthenticationType,
+    pub token: String,
+    pub certificate_chain: Vec<String>,
+}
+
+impl LoginIdentityEnvelope {
+    pub fn parse(input: &str) -> Result<Self> {
+        let value: serde_json::Value =
+            serde_json::from_str(input).map_err(|_| CodecError::InvalidJson)?;
+        validate_json_depth(&value, 0)?;
+
+        let object = value
+            .as_object()
+            .ok_or(CodecError::InvalidLoginEnvelope("root must be an object"))?;
+
+        let legacy_chain = object.get("chain");
+        let authentication_type = match object.get("AuthenticationType").and_then(serde_json::Value::as_u64) {
+            Some(value) => LoginAuthenticationType::try_from(value)?,
+            None if legacy_chain.is_some() => LoginAuthenticationType::Full,
+            None => return Err(CodecError::InvalidLoginEnvelope("missing AuthenticationType")),
+        };
+
+        let token = match object.get("Token") {
+            Some(serde_json::Value::String(token)) => token.clone(),
+            Some(_) => return Err(CodecError::InvalidLoginEnvelope("Token must be a string")),
+            None => String::new(),
+        };
+
+        let certificate_chain = if let Some(certificate) = object.get("Certificate") {
+            let certificate = certificate
+                .as_str()
+                .ok_or(CodecError::InvalidLoginEnvelope("Certificate must be a JSON string"))?;
+            let certificate: serde_json::Value =
+                serde_json::from_str(certificate).map_err(|_| CodecError::InvalidJson)?;
+            validate_json_depth(&certificate, 0)?;
+            parse_certificate_chain(&certificate)?
+        } else if let Some(chain) = legacy_chain {
+            parse_chain(chain)?
+        } else {
+            Vec::new()
+        };
+
+        if token.is_empty() && certificate_chain.is_empty() {
+            return Err(CodecError::InvalidLoginEnvelope("missing Token and certificate chain"));
+        }
+        if authentication_type == LoginAuthenticationType::SelfSigned && token.is_empty() {
+            return Err(CodecError::InvalidLoginEnvelope("SelfSigned authentication requires Token"));
+        }
+
+        Ok(Self { authentication_type, token, certificate_chain })
+    }
+}
+
+fn parse_certificate_chain(certificate: &serde_json::Value) -> Result<Vec<String>> {
+    let chain = certificate
+        .get("chain")
+        .ok_or(CodecError::InvalidLoginEnvelope("Certificate is missing chain"))?;
+    parse_chain(chain)
+}
+
+fn parse_chain(value: &serde_json::Value) -> Result<Vec<String>> {
+    let chain = value
+        .as_array()
+        .ok_or(CodecError::InvalidLoginEnvelope("chain must be an array"))?;
+    if chain.len() > 3 {
+        return Err(CodecError::InvalidLoginEnvelope("certificate chain exceeds three tokens"));
+    }
+    chain
+        .iter()
+        .map(|token| {
+            token
+                .as_str()
+                .filter(|token| !token.is_empty())
+                .map(str::to_owned)
+                .ok_or(CodecError::InvalidLoginEnvelope("chain entries must be non-empty strings"))
+        })
+        .collect()
+}
+
+fn validate_json_depth(value: &serde_json::Value, depth: usize) -> Result<()> {
+    match value {
+        serde_json::Value::Array(items) => {
+            let next = depth + 1;
+            if next > 64 {
+                return Err(CodecError::InvalidLoginEnvelope("JSON nesting exceeds 64 levels"));
+            }
+            for item in items {
+                validate_json_depth(item, next)?;
+            }
+        }
+        serde_json::Value::Object(object) => {
+            let next = depth + 1;
+            if next > 64 {
+                return Err(CodecError::InvalidLoginEnvelope("JSON nesting exceeds 64 levels"));
+            }
+            for item in object.values() {
+                validate_json_depth(item, next)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoginTokens {
@@ -77,6 +209,10 @@ pub struct LoginTokens {
 }
 
 impl LoginTokens {
+    pub fn parse_identity_envelope(&self) -> Result<LoginIdentityEnvelope> {
+        LoginIdentityEnvelope::parse(&self.identity)
+    }
+
     fn encode(&self) -> Result<Vec<u8>> {
         let mut writer = Writer::new(MAX_LOGIN_TOKENS_SIZE);
         write_little_string(&mut writer, &self.identity)?;
@@ -223,9 +359,7 @@ impl BedrockPacketCodec for NetworkSettingsPacket {
     }
 
     fn decode_payload(version: ProtocolVersion, reader: &mut Reader<'_>) -> Result<Self> {
-        if ProtocolVersion::from_number(version.number()).is_none() {
-            return Err(CodecError::UnsupportedProtocolVersion(version.number()));
-        }
+        ensure_supported_version(version)?;
         let compression_threshold = reader.read_u16_le()?;
         let compression_algorithm = PacketCompressionAlgorithm::try_from(reader.read_u16_le()?)?;
         let client_throttle_enabled = reader.read_bool()?;
