@@ -25,6 +25,11 @@ async fn exchanges_reliable_unreliable_and_fragmented_messages() {
     })
     .unwrap();
 
+    // Cancelling a pending accept must not cancel the listener itself.
+    assert!(tokio::time::timeout(Duration::from_millis(50), server.accept())
+        .await
+        .is_err());
+
     let url = format!("http://{}", server.local_addr());
     let (client_connection, _) = tokio::time::timeout(
         Duration::from_secs(15),
@@ -289,4 +294,34 @@ async fn shutdown_stops_the_signaling_listener() {
     })
     .await
     .unwrap();
+}
+
+
+#[tokio::test]
+async fn dropping_server_stops_the_signaling_listener() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut config = NetworkConfig::new(
+        "127.0.0.1:0".parse().unwrap(),
+        ServerInfo::default(),
+    );
+    config.identity_path = directory.path().join("server_identity_key.pem");
+    config.allow_unauthenticated = true;
+
+    let server = NetworkServer::bind(config).await.unwrap();
+    let addr = server.local_addr();
+    drop(server);
+
+    tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            match tokio::net::TcpStream::connect(addr).await {
+                Ok(stream) => {
+                    drop(stream);
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                Err(_) => break,
+            }
+        }
+    })
+    .await
+    .expect("dropping NetworkServer must stop its signaling listener");
 }

@@ -176,7 +176,10 @@ impl NetworkServer {
         self.incoming.recv().await
     }
 
-    /// Stops accepting new connections and waits for the accept task to finish.
+    /// Stops the signaling listener and waits for the accept task to finish.
+    ///
+    /// Established connections already returned by Self::accept remain owned by
+    /// their callers and must be closed or dropped by the server runtime.
     pub async fn shutdown(mut self) -> Result<()> {
         let _ = self.shutdown.send(true);
 

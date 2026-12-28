@@ -77,7 +77,7 @@ Implementation order:
 - Both NetherNet data channels are negotiated with the expected reliability semantics.
 - Reliable messages are delivered in order and fragmented messages are reassembled correctly.
 - Unreliable messages are not silently treated as reliable.
-- Disconnects and failed handshakes release all resources.
+- Disconnects and failed handshakes release all transport-owned resources; established sessions are explicitly owned and closed by the server runtime.
 - Malformed or oversized frames cannot cause unbounded allocation.
 
 ### M2 — Bedrock protocol foundation
