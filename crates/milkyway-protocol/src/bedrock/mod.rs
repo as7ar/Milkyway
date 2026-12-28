@@ -7,10 +7,10 @@ mod version;
 
 pub use batch::{BatchError, BedrockBatch, BedrockPacket, MAX_BATCH_PACKETS, MAX_BATCH_SIZE};
 pub use compression::{BatchCompression, CompressionError, CompressionMode};
-pub use packets::{LoginAuthenticationType, LoginIdentityEnvelope, LoginPacket, LoginTokens, NetworkSettingsPacket, PacketCompressionAlgorithm, PlayStatus, PlayStatusPacket, RequestNetworkSettingsPacket, SctpRecoveryProfile, MAX_LOGIN_TOKENS_SIZE};
+pub use packets::{ClientToServerHandshakePacket, LoginAuthenticationType, LoginIdentityEnvelope, LoginPacket, LoginTokens, NetworkSettingsPacket, PacketCompressionAlgorithm, PlayStatus, PlayStatusPacket, RequestNetworkSettingsPacket, ServerToClientHandshakePacket, SctpRecoveryProfile, MAX_HANDSHAKE_TOKEN_SIZE, MAX_LOGIN_TOKENS_SIZE};
 pub use packet::{
     BedrockPacketCodec, PacketDescriptor, PacketDirection, PacketRegistry,
-    LOGIN_PACKET_ID, NETWORK_SETTINGS_PACKET_ID, PLAY_STATUS_PACKET_ID, REQUEST_NETWORK_SETTINGS_PACKET_ID,
+    CLIENT_TO_SERVER_HANDSHAKE_PACKET_ID, LOGIN_PACKET_ID, NETWORK_SETTINGS_PACKET_ID, PLAY_STATUS_PACKET_ID, REQUEST_NETWORK_SETTINGS_PACKET_ID, SERVER_TO_CLIENT_HANDSHAKE_PACKET_ID,
 };
 pub use version::ProtocolVersion;
 pub use binary::{

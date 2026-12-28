@@ -290,6 +290,63 @@ fn read_little_string(reader: &mut Reader<'_>) -> Result<String> {
     String::from_utf8(bytes.to_vec()).map_err(|_| CodecError::InvalidUtf8)
 }
 
+
+pub const MAX_HANDSHAKE_TOKEN_SIZE: usize = 16 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerToClientHandshakePacket {
+    pub token: String,
+}
+
+impl BedrockPacketCodec for ServerToClientHandshakePacket {
+    const ID: u32 = super::packet::SERVER_TO_CLIENT_HANDSHAKE_PACKET_ID;
+
+    fn encode_payload(&self, version: ProtocolVersion, writer: &mut Writer) -> Result<()> {
+        ensure_supported_version(version)?;
+        if self.token.len() > MAX_HANDSHAKE_TOKEN_SIZE {
+            return Err(CodecError::LengthLimitExceeded {
+                length: self.token.len(),
+                limit: MAX_HANDSHAKE_TOKEN_SIZE,
+            });
+        }
+        let length = u32::try_from(self.token.len()).map_err(|_| CodecError::LengthOverflow)?;
+        writer.write_var_u32(length)?;
+        writer.write_slice(self.token.as_bytes())
+    }
+
+    fn decode_payload(version: ProtocolVersion, reader: &mut Reader<'_>) -> Result<Self> {
+        ensure_supported_version(version)?;
+        let length = usize::try_from(reader.read_var_u32()?).map_err(|_| CodecError::LengthOverflow)?;
+        if length > MAX_HANDSHAKE_TOKEN_SIZE {
+            return Err(CodecError::LengthLimitExceeded {
+                length,
+                limit: MAX_HANDSHAKE_TOKEN_SIZE,
+            });
+        }
+        let token = String::from_utf8(reader.read_slice(length)?.to_vec())
+            .map_err(|_| CodecError::InvalidUtf8)?;
+        ensure_consumed(reader)?;
+        Ok(Self { token })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ClientToServerHandshakePacket;
+
+impl BedrockPacketCodec for ClientToServerHandshakePacket {
+    const ID: u32 = super::packet::CLIENT_TO_SERVER_HANDSHAKE_PACKET_ID;
+
+    fn encode_payload(&self, version: ProtocolVersion, _writer: &mut Writer) -> Result<()> {
+        ensure_supported_version(version)
+    }
+
+    fn decode_payload(version: ProtocolVersion, reader: &mut Reader<'_>) -> Result<Self> {
+        ensure_supported_version(version)?;
+        ensure_consumed(reader)?;
+        Ok(Self)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PlayStatusPacket {
     pub status: PlayStatus,
