@@ -131,7 +131,7 @@ Compression framing is disabled before negotiation. After `NetworkSettings`, eac
 - [x] Bind the verified signaling identity to the Login identity envelope, including canonical HTTPS issuer, matching client public key, Xbox user ID, and display name.
 - [ ] Validate client-data JWT signatures with the verified client public key.
 - [ ] Generate the ServerToClientHandshake WebToken and validate the ClientToServerHandshake response; confirm packet-encryption behavior for NetherNet with a retail client.
-- [ ] Implement resource-pack negotiation.
+- [x] Implement version-aware resource-pack packet codecs and bounded no-pack negotiation; actual pack delivery remains pending.
 - [ ] Create and destroy player sessions safely.
 - [ ] Handle invalid credentials, incompatible protocol versions, and interrupted logins.
 

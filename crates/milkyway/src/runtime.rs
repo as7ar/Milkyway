@@ -7,7 +7,9 @@ use milkyway_network::{Channel, ClientAuth, ClientIdentity, Jwt, Message, Networ
 use milkyway_protocol::bedrock::{
     BatchCompression, BatchError, BedrockBatch, BedrockPacket, ClientToServerHandshakePacket,
     CodecError, CompressionError, DisconnectMessages, DisconnectPacket, LoginAuthenticationType,
-    LoginPacket, NetworkSettingsPacket, PlayStatus, PlayStatusPacket, ServerToClientHandshakePacket,
+    LoginPacket, NetworkSettingsPacket, PlayStatus, PlayStatusPacket, ResourcePackClientResponse,
+    ResourcePackClientResponsePacket, ResourcePackStackPacket, ResourcePacksInfoPacket,
+    ServerToClientHandshakePacket,
     PacketCompressionAlgorithm, ProtocolVersion, Reader, RequestNetworkSettingsPacket,
     SctpRecoveryProfile, Writer, BedrockPacketCodec,
 };
@@ -505,20 +507,212 @@ async fn run_login_exchange(
         return Ok(());
     }
 
-    // NetherNet already encrypts the data channel with DTLS. The client sends
-    // the Bedrock handshake response but does not enable the AES batch layer.
-    let login_success = encode_packet(
+    // NetherNet already encrypts the data channel with DTLS. The client
+    // acknowledges the Bedrock handshake without enabling the RakNet AES layer.
+    send_packet(
+        connection,
         &PlayStatusPacket {
             status: PlayStatus::LoginSuccess,
         },
         version,
-    )?;
-    connection.send(&compression.encode(&login_success)?).await?;
+        Some(&compression),
+    )
+    .await?;
+
+    send_packet(
+        connection,
+        &ResourcePacksInfoPacket::default(),
+        version,
+        Some(&compression),
+    )
+    .await?;
+
+    let Some(response) = receive_packet(
+        connection,
+        shutdown,
+        config.idle_timeout,
+        version,
+        &compression,
+        ResourcePackClientResponsePacket::ID as u16,
+        "Timed out waiting for ResourcePackClientResponse.",
+    )
+    .await? else {
+        return Ok(());
+    };
+    let mut reader = Reader::new(&response.payload);
+    let response = match ResourcePackClientResponsePacket::decode_payload(version, &mut reader) {
+        Ok(response) => response.response,
+        Err(_) => {
+            send_disconnect(
+                connection,
+                version,
+                49,
+                "Invalid ResourcePackClientResponse packet.",
+                Some(&compression),
+            )
+            .await?;
+            return Ok(());
+        }
+    };
+
+    match response {
+        ResourcePackClientResponse::Cancel => {
+            send_disconnect(
+                connection,
+                version,
+                46,
+                "Client cancelled resource pack negotiation.",
+                Some(&compression),
+            )
+            .await?;
+            return Ok(());
+        }
+        ResourcePackClientResponse::Downloading { pack_ids } => {
+            if !pack_ids.is_empty() {
+                send_disconnect(
+                    connection,
+                    version,
+                    49,
+                    "Client requested resource packs that are not available.",
+                    Some(&compression),
+                )
+                .await?;
+                return Ok(());
+            }
+            let Some(message) = receive_message_or_disconnect(
+                connection,
+                shutdown,
+                config.idle_timeout,
+                version,
+                Some(&compression),
+                "Timed out waiting for resource pack download completion.",
+            )
+            .await? else {
+                return Ok(());
+            };
+            if message.channel != Channel::Reliable {
+                send_disconnect(
+                    connection,
+                    version,
+                    49,
+                    "Expected resource pack response on the reliable channel.",
+                    Some(&compression),
+                )
+                .await?;
+                return Ok(());
+            }
+            let decompressed = match compression.decode(&message.payload) {
+                Ok(batch) => batch,
+                Err(_) => {
+                    send_disconnect(
+                        connection,
+                        version,
+                        49,
+                        "Invalid compressed resource pack response.",
+                        Some(&compression),
+                    )
+                    .await?;
+                    return Ok(());
+                }
+            };
+            let batch = match BedrockBatch::decode(&decompressed) {
+                Ok(batch) => batch,
+                Err(_) => {
+                    send_disconnect(
+                        connection,
+                        version,
+                        49,
+                        "Invalid resource pack response batch.",
+                        Some(&compression),
+                    )
+                    .await?;
+                    return Ok(());
+                }
+            };
+            if batch.packets().len() != 1
+                || batch.packets()[0].id != ResourcePackClientResponsePacket::ID as u16
+            {
+                send_disconnect(
+                    connection,
+                    version,
+                    49,
+                    "Expected resource pack download completion.",
+                    Some(&compression),
+                )
+                .await?;
+                return Ok(());
+            }
+            let mut reader = Reader::new(&batch.packets()[0].payload);
+            if !matches!(
+                ResourcePackClientResponsePacket::decode_payload(version, &mut reader)
+                    .map(|packet| packet.response),
+                Ok(ResourcePackClientResponse::DownloadingFinished)
+            ) {
+                send_disconnect(
+                    connection,
+                    version,
+                    49,
+                    "Invalid resource pack download completion response.",
+                    Some(&compression),
+                )
+                .await?;
+                return Ok(());
+            }
+        }
+        ResourcePackClientResponse::DownloadingFinished => {}
+        ResourcePackClientResponse::ResourcePackStackFinished => {
+            send_disconnect(
+                connection,
+                version,
+                49,
+                "Unexpected resource pack stack completion.",
+                Some(&compression),
+            )
+            .await?;
+            return Ok(());
+        }
+    }
+
+    let stack = ResourcePackStackPacket {
+        base_game_version: version.game_version().to_owned(),
+        ..ResourcePackStackPacket::default()
+    };
+    send_packet(connection, &stack, version, Some(&compression)).await?;
+
+    let Some(response) = receive_packet(
+        connection,
+        shutdown,
+        config.idle_timeout,
+        version,
+        &compression,
+        ResourcePackClientResponsePacket::ID as u16,
+        "Timed out waiting for resource pack stack completion.",
+    )
+    .await? else {
+        return Ok(());
+    };
+    let mut reader = Reader::new(&response.payload);
+    if !matches!(
+        ResourcePackClientResponsePacket::decode_payload(version, &mut reader)
+            .map(|packet| packet.response),
+        Ok(ResourcePackClientResponse::ResourcePackStackFinished)
+    ) {
+        send_disconnect(
+            connection,
+            version,
+            49,
+            "Expected ResourcePackStackFinished response.",
+            Some(&compression),
+        )
+        .await?;
+        return Ok(());
+    }
+
     send_disconnect(
         connection,
         version,
         46,
-        "Authentication succeeded, but world initialization is not implemented yet.",
+        "Authentication and resource pack negotiation succeeded, but world initialization is not implemented yet.",
         Some(&compression),
     )
     .await?;
@@ -621,6 +815,96 @@ fn claim_string(claims: &serde_json::Value, names: &[&str]) -> Option<String> {
         .find(|(key, _)| key.eq_ignore_ascii_case("extraData"))
         .map(|(_, value)| value)?;
     names.iter().find_map(|name| find(extra_data, name))
+}
+
+async fn receive_packet(
+    connection: &NetworkConnection,
+    shutdown: &mut watch::Receiver<bool>,
+    duration: Duration,
+    version: ProtocolVersion,
+    compression: &BatchCompression,
+    expected_id: u16,
+    timeout_message: &str,
+) -> Result<Option<BedrockPacket>> {
+    let Some(message) = receive_message_or_disconnect(
+        connection,
+        shutdown,
+        duration,
+        version,
+        Some(compression),
+        timeout_message,
+    )
+    .await? else {
+        return Ok(None);
+    };
+
+    if message.channel != Channel::Reliable {
+        send_disconnect(
+            connection,
+            version,
+            49,
+            "Expected packet on the reliable channel.",
+            Some(compression),
+        )
+        .await?;
+        return Ok(None);
+    }
+
+    let decompressed = match compression.decode(&message.payload) {
+        Ok(batch) => batch,
+        Err(_) => {
+            send_disconnect(
+                connection,
+                version,
+                49,
+                "Invalid compressed Bedrock packet.",
+                Some(compression),
+            )
+            .await?;
+            return Ok(None);
+        }
+    };
+    let batch = match BedrockBatch::decode(&decompressed) {
+        Ok(batch) => batch,
+        Err(_) => {
+            send_disconnect(
+                connection,
+                version,
+                49,
+                "Invalid Bedrock packet batch.",
+                Some(compression),
+            )
+            .await?;
+            return Ok(None);
+        }
+    };
+    if batch.packets().len() != 1 || batch.packets()[0].id != expected_id {
+        send_disconnect(
+            connection,
+            version,
+            49,
+            "Unexpected packet during resource pack negotiation.",
+            Some(compression),
+        )
+        .await?;
+        return Ok(None);
+    }
+    Ok(batch.packets().first().cloned())
+}
+
+async fn send_packet<P: BedrockPacketCodec>(
+    connection: &NetworkConnection,
+    packet: &P,
+    version: ProtocolVersion,
+    compression: Option<&BatchCompression>,
+) -> Result<()> {
+    let batch = encode_packet(packet, version)?;
+    let frame = match compression {
+        Some(compression) => compression.encode(&batch)?,
+        None => batch,
+    };
+    connection.send(&frame).await?;
+    Ok(())
 }
 
 async fn receive_message_or_disconnect(
