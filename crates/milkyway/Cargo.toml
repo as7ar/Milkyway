@@ -1,0 +1,6 @@
+[package]
+name = "milkyway"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
