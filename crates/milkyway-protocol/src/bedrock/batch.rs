@@ -1,7 +1,7 @@
 use std::fmt;
 
-pub const GAME_PACKET_MARKER: u8 = 0xfe;
 pub const MAX_BATCH_SIZE: usize = 8 * 1024 * 1024;
+pub const MAX_BATCH_PACKETS: usize = 16_384;
 const MAX_PACKET_ID: u16 = 0x03ff;
 const MAX_SUB_CLIENT_ID: u8 = 0x03;
 
@@ -68,7 +68,11 @@ impl BedrockBatch {
     }
 
     pub fn encode(&self) -> Result<Vec<u8>, BatchError> {
-        let mut output = vec![GAME_PACKET_MARKER];
+        if self.packets.len() > MAX_BATCH_PACKETS {
+            return Err(BatchError::TooManyPackets(self.packets.len()));
+        }
+
+        let mut output = Vec::new();
 
         for packet in &self.packets {
             if packet.id > MAX_PACKET_ID {
@@ -106,15 +110,11 @@ impl BedrockBatch {
     }
 
     pub fn decode(input: &[u8]) -> Result<Self, BatchError> {
-        if input.first().copied() != Some(GAME_PACKET_MARKER) {
-            return Err(BatchError::MissingGamePacketMarker);
-        }
-
         if input.len() > MAX_BATCH_SIZE {
             return Err(BatchError::BatchTooLarge(input.len()));
         }
 
-        let mut cursor = 1;
+        let mut cursor = 0;
         let mut packets = Vec::new();
 
         while cursor < input.len() {
@@ -139,6 +139,10 @@ impl BedrockBatch {
                 return Err(BatchError::InvalidPacketHeader(header));
             }
 
+            if packets.len() >= MAX_BATCH_PACKETS {
+                return Err(BatchError::TooManyPackets(packets.len() + 1));
+            }
+
             let packet = BedrockPacket {
                 id: (header & 0x03ff) as u16,
                 sender_sub_client: ((header >> 10) & 0x03) as u8,
@@ -156,7 +160,6 @@ impl BedrockBatch {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BatchError {
-    MissingGamePacketMarker,
     TruncatedVarUInt,
     VarUIntOverflow,
     EmptyPacket,
@@ -166,12 +169,12 @@ pub enum BatchError {
     InvalidSubClientId(u8),
     PacketTooLarge(usize),
     BatchTooLarge(usize),
+    TooManyPackets(usize),
 }
 
 impl fmt::Display for BatchError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::MissingGamePacketMarker => formatter.write_str("missing Bedrock game packet marker"),
             Self::TruncatedVarUInt => formatter.write_str("truncated VarUInt"),
             Self::VarUIntOverflow => formatter.write_str("VarUInt exceeds 32 bits"),
             Self::EmptyPacket => formatter.write_str("Bedrock packet length is zero"),
@@ -181,6 +184,7 @@ impl fmt::Display for BatchError {
             Self::InvalidSubClientId(id) => write!(formatter, "invalid Bedrock sub-client ID: {id}"),
             Self::PacketTooLarge(size) => write!(formatter, "Bedrock packet exceeds size limit: {size}"),
             Self::BatchTooLarge(size) => write!(formatter, "Bedrock batch exceeds size limit: {size}"),
+            Self::TooManyPackets(count) => write!(formatter, "Bedrock batch contains too many packets: {count}"),
         }
     }
 }
@@ -243,7 +247,6 @@ mod tests {
         let decoded = BedrockBatch::decode(&encoded).unwrap();
 
         assert_eq!(decoded, batch);
-        assert_eq!(encoded[0], GAME_PACKET_MARKER);
     }
 
     #[test]
@@ -254,11 +257,11 @@ mod tests {
     }
 
     #[test]
-    fn rejects_missing_marker() {
-        assert_eq!(
-            BedrockBatch::decode(&[0x01, 0x00]),
-            Err(BatchError::MissingGamePacketMarker)
-        );
+    fn decodes_batch_without_raknet_marker() {
+        let batch = BedrockBatch::from_packets(vec![BedrockPacket::new(0x01, b"payload".to_vec()).unwrap()]);
+        let encoded = batch.encode().unwrap();
+        assert_eq!(BedrockBatch::decode(&encoded).unwrap(), batch);
+        assert_ne!(encoded.first(), Some(&0xfe));
     }
 
     #[test]
@@ -267,6 +270,12 @@ mod tests {
             BedrockBatch::decode(&[GAME_PACKET_MARKER, 0x03, 0x01]),
             Err(BatchError::TruncatedPacket)
         );
+    }
+
+    #[test]
+    fn rejects_too_many_packets_before_encoding() {
+        let batch = BedrockBatch::from_packets(vec![BedrockPacket::new(0x01, Vec::new()).unwrap(); MAX_BATCH_PACKETS + 1]);
+        assert_eq!(batch.encode(), Err(BatchError::TooManyPackets(MAX_BATCH_PACKETS + 1)));
     }
 
     #[test]

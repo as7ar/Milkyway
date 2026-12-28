@@ -86,7 +86,7 @@ Implementation order:
 
 Continue in milkyway-protocol.
 
-- [x] Initial Bedrock batch framing implementation.
+- [x] Initial Bedrock batch packet framing without the RakNet-only `0xFE` marker for NetherNet payloads.
 - [x] Add bounded binary reader/writer primitives.
 - [x] Add VarInt, VarLong, little-endian numeric, string, UUID, and byte-array codecs.
 - [x] Add packet trait and version-aware packet registry.
