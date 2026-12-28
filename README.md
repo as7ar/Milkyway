@@ -20,18 +20,17 @@ The server engine and protocol implementation are written in Rust. The public ex
 
 - Rust stable toolchain
 - JDK 25+
-- Gradle
+- Gradle 9.0+
 
 ## Build
 
 ```sh
-cargo build --workspace
 ./gradlew :modules:milkyway-api:build
 ```
 
-The Rust FFI library is produced as `milkyway_ffi` with a platform-specific shared-library extension. Make it available through the platform library search path before starting the JVM.
+FassionFruit automatically builds the Rust FFI crate, extracts its exported C ABI declarations, generates Java bindings, and packages the native library into the API JAR. No crate `build.rs` or manually maintained FFM interface is required.
 
-Applications must enable native access when starting the JVM:
+Applications using the Kotlin API must enable native access when starting the JVM:
 
 ```sh
 java --enable-native-access=ALL-UNNAMED ...
@@ -39,11 +38,11 @@ java --enable-native-access=ALL-UNNAMED ...
 
 ## Networking direction
 
-Modern Bedrock networking is based on NetherNet and WebRTC. RakNet is retained only as a possible legacy transport. The protocol crate currently provides the uncompressed Bedrock game-packet batch framing; compression negotiation, NetherNet signaling, ICE, DTLS, SCTP data channels, authentication, player sessions, chunks, and gameplay are not implemented yet.
+Modern Bedrock networking is based on NetherNet and WebRTC. RakNet is retained only as a possible legacy transport. The protocol crate currently provides uncompressed Bedrock game-packet batch framing; compression negotiation, NetherNet signaling, ICE, DTLS, SCTP data channels, authentication, player sessions, chunks, and gameplay are not implemented yet.
 
 ## References
 
 - [Pumpkin](https://github.com/pumpkin-mc/pumpkin): Rust server architecture and Bedrock networking separation.
 - [PowerNukkitX](https://github.com/PowerNukkitX/PowerNukkitX): Bedrock protocol, gameplay, and plugin API design.
-- [FassionFruit](https://github.com/FassionFruit/fruit): Java FFM bindings for the Kotlin/JVM native bridge.
+- [FassionFruit](https://github.com/FassionFruit/fruit): Java FFM bindings and native auto-binding.
 - [Bedrock protocol documentation](https://wiki.bedrock.dev/): Bedrock packet and transport documentation.

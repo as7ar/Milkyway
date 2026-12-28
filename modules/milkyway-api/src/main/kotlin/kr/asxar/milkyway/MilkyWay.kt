@@ -1,22 +1,20 @@
 package kr.asxar.milkyway
 
-import io.github.fassionfruit.FFM
+import kr.asxar.milkyway.internal.MilkyWayNative
 
 object MilkyWay {
-    private val native = FFM.load(NativeServer::class.java)
-
     @JvmStatic
     fun start() {
-        check(native.start(), "start")
+        check(MilkyWayNative.milkyway_start(), "start")
     }
 
     @JvmStatic
     fun stop() {
-        check(native.stop(), "stop")
+        check(MilkyWayNative.milkyway_stop(), "stop")
     }
 
     @JvmStatic
-    fun isRunning(): Boolean = native.isRunning() != 0
+    fun isRunning(): Boolean = MilkyWayNative.milkyway_is_running() != 0
 
     private fun check(result: Int, operation: String) {
         check(result == 0) {
