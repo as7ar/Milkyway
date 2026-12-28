@@ -325,3 +325,114 @@ async fn dropping_server_stops_the_signaling_listener() {
     .await
     .expect("dropping NetworkServer must stop its signaling listener");
 }
+
+
+#[tokio::test]
+async fn cancelling_receive_does_not_break_the_connection() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut config = NetworkConfig::new(
+        "127.0.0.1:0".parse().unwrap(),
+        ServerInfo::default(),
+    );
+    config.identity_path = directory.path().join("server_identity_key.pem");
+    config.transport.include_loopback_candidates = true;
+    config.allow_unauthenticated = true;
+
+    let mut server = NetworkServer::bind(config).await.unwrap();
+    let client = NetherNetClient::new(NetherNetClientConfig {
+        udp_bind_addrs: vec!["127.0.0.1:0".parse().unwrap()],
+        include_loopback_candidates: true,
+        ..Default::default()
+    })
+    .unwrap();
+    let url = format!("http://{}", server.local_addr());
+    let (client_connection, _) = tokio::time::timeout(
+        Duration::from_secs(15),
+        client.connect(&url, "milkyway-cancel-receive"),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let server_connection = tokio::time::timeout(Duration::from_secs(15), server.accept())
+        .await
+        .unwrap()
+        .unwrap();
+
+    assert!(tokio::time::timeout(Duration::from_millis(50), server_connection.recv())
+        .await
+        .is_err());
+
+    client_connection.send(b"after-cancel").await.unwrap();
+    let message = tokio::time::timeout(Duration::from_secs(5), server_connection.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(message.payload.as_ref(), b"after-cancel");
+
+    client_connection.close().await;
+    server_connection.close().await;
+    server.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn remote_disconnect_releases_connection_capacity() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut config = NetworkConfig::new(
+        "127.0.0.1:0".parse().unwrap(),
+        ServerInfo::default(),
+    );
+    config.identity_path = directory.path().join("server_identity_key.pem");
+    config.transport.include_loopback_candidates = true;
+    config.max_connections = 1;
+    config.allow_unauthenticated = true;
+
+    let mut server = NetworkServer::bind(config).await.unwrap();
+    let url = format!("http://{}", server.local_addr());
+
+    let first_client = NetherNetClient::new(NetherNetClientConfig {
+        udp_bind_addrs: vec!["127.0.0.1:0".parse().unwrap()],
+        include_loopback_candidates: true,
+        ..Default::default()
+    })
+    .unwrap();
+    let (first_client_connection, _) = tokio::time::timeout(
+        Duration::from_secs(15),
+        first_client.connect(&url, "milkyway-remote-disconnect-first"),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let first_server_connection = tokio::time::timeout(Duration::from_secs(15), server.accept())
+        .await
+        .unwrap()
+        .unwrap();
+
+    first_client_connection.close().await;
+    assert!(tokio::time::timeout(Duration::from_secs(5), first_server_connection.recv())
+        .await
+        .unwrap()
+        .is_none());
+    drop(first_server_connection);
+
+    let second_client = NetherNetClient::new(NetherNetClientConfig {
+        udp_bind_addrs: vec!["127.0.0.1:0".parse().unwrap()],
+        include_loopback_candidates: true,
+        ..Default::default()
+    })
+    .unwrap();
+    let (second_client_connection, _) = tokio::time::timeout(
+        Duration::from_secs(15),
+        second_client.connect(&url, "milkyway-remote-disconnect-second"),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let second_server_connection = tokio::time::timeout(Duration::from_secs(15), server.accept())
+        .await
+        .unwrap()
+        .unwrap();
+
+    second_client_connection.close().await;
+    second_server_connection.close().await;
+    server.shutdown().await.unwrap();
+}
