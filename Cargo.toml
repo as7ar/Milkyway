@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/milkyway", "crates/milkyway-api", "crates/milkyway-entity", "crates/milkyway-ffi", "crates/milkyway-network", "crates/milkyway-protocol", "crates/milkyway-scheduler", "crates/milkyway-world"]
+members = ["crates/milkyway", "crates/milkyway-api", "crates/milkyway-auth", "crates/milkyway-entity", "crates/milkyway-ffi", "crates/milkyway-network", "crates/milkyway-protocol", "crates/milkyway-scheduler", "crates/milkyway-world"]
 
 [workspace.package]
 version = "0.1.0"
@@ -9,6 +9,7 @@ license = "MIT"
 
 [workspace.dependencies]
 milkyway-api = { path = "crates/milkyway-api" }
+milkyway-auth = { path = "crates/milkyway-auth" }
 milkyway-entity = { path = "crates/milkyway-entity" }
 milkyway-protocol = { path = "crates/milkyway-protocol" }
 milkyway-network = { path = "crates/milkyway-network" }

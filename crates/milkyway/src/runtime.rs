@@ -1,7 +1,8 @@
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use milkyway_network::{Channel, Message, NetworkConfig, NetworkConnection, NetworkError, NetworkServer};
+use milkyway_auth::{AuthError, MojangTokenVerifier};
+use milkyway_network::{Channel, ClientAuth, Message, NetworkConfig, NetworkConnection, NetworkError, NetworkServer};
 use milkyway_protocol::bedrock::{
     BatchCompression, BatchError, BedrockBatch, BedrockPacket, CodecError, CompressionError,
     DisconnectMessages, DisconnectPacket, LoginPacket, NetworkSettingsPacket,
@@ -18,6 +19,8 @@ pub type Result<T> = std::result::Result<T, ServerError>;
 pub enum ServerError {
     #[error(transparent)]
     Network(#[from] NetworkError),
+    #[error(transparent)]
+    Authentication(#[from] AuthError),
     #[error(transparent)]
     Batch(#[from] BatchError),
     #[error(transparent)]
@@ -71,6 +74,8 @@ impl ServerConfig {
 pub struct ServerRuntime {
     network: NetworkServer,
     config: ServerConfig,
+    auth_refresh_shutdown: Option<watch::Sender<bool>>,
+    auth_refresh_task: Option<tokio::task::JoinHandle<()>>,
 }
 
 impl ServerRuntime {
@@ -84,8 +89,35 @@ impl ServerRuntime {
             ));
         }
 
-        let network = NetworkServer::bind(config.network.clone()).await?;
-        Ok(Self { network, config })
+        let mut network_config = config.network.clone();
+        let verifier = if !network_config.allow_unauthenticated
+            && !matches!(
+                &network_config.transport.client_auth,
+                ClientAuth::Required(_)
+            )
+        {
+            Some(MojangTokenVerifier::fetch().await?)
+        } else {
+            None
+        };
+        if let Some(verifier) = &verifier {
+            network_config.transport.client_auth = ClientAuth::Required(verifier.clone());
+        }
+
+        let network = NetworkServer::bind(network_config).await?;
+        let (auth_refresh_shutdown, auth_refresh_task) = match verifier {
+            Some(verifier) => {
+                let (shutdown, receiver) = watch::channel(false);
+                (Some(shutdown), Some(verifier.spawn_refresh(receiver)))
+            }
+            None => (None, None),
+        };
+        Ok(Self {
+            network,
+            config,
+            auth_refresh_shutdown,
+            auth_refresh_task,
+        })
     }
 
     pub fn local_addr(&self) -> SocketAddr {
@@ -103,6 +135,7 @@ impl ServerRuntime {
 
         if *shutdown.borrow() {
             let _ = session_shutdown.send(true);
+            self.shutdown_auth_refresh().await;
             self.network.shutdown().await?;
             return Ok(());
         }
@@ -147,8 +180,21 @@ impl ServerRuntime {
             }
         }
 
+        self.shutdown_auth_refresh().await;
         self.network.shutdown().await?;
         Ok(())
+    }
+
+    async fn shutdown_auth_refresh(&mut self) {
+        if let Some(shutdown) = self.auth_refresh_shutdown.take() {
+            let _ = shutdown.send(true);
+        }
+        if let Some(mut task) = self.auth_refresh_task.take() {
+            if timeout(self.config.shutdown_timeout, &mut task).await.is_err() {
+                task.abort();
+                let _ = task.await;
+            }
+        }
     }
 }
 

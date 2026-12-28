@@ -127,7 +127,8 @@ Compression framing is disabled before negotiation. After `NetworkSettings`, eac
 **Priority: Active**
 
 - [ ] Implement the target version's login state machine using the completed packet codecs.
-- [ ] Verify the NetherNet GameServerToken against Mojang JWKS and bind it to the signaling identity.
+- [x] Verify the NetherNet GameServerToken against the official Mojang JWKS using RS256, strict issuer/audience/expiry checks, bounded HTTP responses, and periodic key refresh.
+- [ ] Bind the verified signaling identity to the Login identity envelope.
 - [ ] Validate client-data JWT signatures with the verified client public key.
 - [ ] Generate the ServerToClientHandshake WebToken and validate the ClientToServerHandshake response; confirm packet-encryption behavior for NetherNet with a retail client.
 - [ ] Implement resource-pack negotiation.
@@ -198,7 +199,7 @@ Implement the public API in modules/milkyway-api and the runtime/loader in a sep
 
 M1 transport, M2 protocol codecs, and M3 pre-authentication runtime are complete. M4 is active. Do not expand gameplay or the public plugin API until a retail Bedrock client can complete authenticated login.
 
-1. [ ] Implement a fail-closed Mojang GameServerToken verifier using the official JWKS and bounded key refresh.
+1. [x] Implement a fail-closed Mojang GameServerToken verifier using the official JWKS and bounded key refresh.
 2. [ ] Bind the verified NetherNet signaling identity to the Login identity envelope.
 3. [ ] Verify the client-data JWT with the authenticated P-384 client public key and validate required claims.
 4. [ ] Generate the ServerToClientHandshake WebToken and validate the ClientToServerHandshake transition.

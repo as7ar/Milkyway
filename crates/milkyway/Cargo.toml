@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 milkyway-api.workspace = true
+milkyway-auth.workspace = true
 milkyway-entity.workspace = true
 milkyway-protocol.workspace = true
 milkyway-scheduler.workspace = true

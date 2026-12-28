@@ -1318,12 +1318,30 @@ version = "0.1.0"
 dependencies = [
  "mcbrs-nethernet",
  "milkyway-api",
+ "milkyway-auth",
  "milkyway-entity",
  "milkyway-network",
  "milkyway-protocol",
  "milkyway-scheduler",
  "milkyway-world",
  "tempfile",
+ "thiserror",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "milkyway-auth"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "futures-util",
+ "mcbrs-nethernet",
+ "milkyway-network",
+ "reqwest",
+ "ring",
+ "serde",
+ "serde_json",
  "thiserror",
  "tokio",
  "tracing",

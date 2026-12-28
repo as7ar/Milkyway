@@ -39,9 +39,9 @@ java --enable-native-access=ALL-UNNAMED ...
 
 ## Networking and protocol status
 
-Modern Bedrock clients use NetherNet, a WebRTC-based transport. milkyway-network wraps the pinned MCBRS-NetherNet implementation and provides HTTP signaling, peer connections, bounded connection queues, connection caps, and shutdown handling. Client identity verification is fail-closed and pluggable; production verifier setup and login authentication are still being integrated.
+Modern Bedrock clients use NetherNet, a WebRTC-based transport. milkyway-network wraps the pinned MCBRS-NetherNet implementation and provides HTTP signaling, peer connections, bounded connection queues, connection caps, and shutdown handling. Client identity verification is fail-closed. Production mode loads the official Mojang OpenID metadata and RSA JWKS, verifies RS256 GameServerTokens, and refreshes signing keys in the background.
 
-milkyway-protocol currently has wire-codec coverage for Bedrock 1.26.60 (protocol 2225) and 1.26.70 (protocol 2259). It includes versioned network settings, bounded batch compression, login token framing, handshake and disconnect packet codecs. The async server runtime accepts concurrent sessions, negotiates NetworkSettings, parses Login, and fails closed until authentication is integrated. The Kotlin API starts and stops this runtime through FassionFruit-generated FFM bindings.
+milkyway-protocol currently has wire-codec coverage for Bedrock 1.26.60 (protocol 2225) and 1.26.70 (protocol 2259). It includes versioned network settings, bounded batch compression, login token framing, handshake and disconnect packet codecs. The async server runtime accepts concurrent sessions, negotiates NetworkSettings, and parses Login. NetherNet signaling identity is verified in production mode; Login-token binding, client-data JWT validation, and the Bedrock handshake remain in M4. The Kotlin API starts and stops this runtime through FassionFruit-generated FFM bindings.
 
 For local transport testing only:
 

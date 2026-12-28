@@ -8,14 +8,14 @@ import kr.asxar.milkyway.internal.MilkyWayNative
  * Never enable this on a public interface.
  */
 data class ServerConfig(
-    val allowUnauthenticated: Boolean,
+    val allowUnauthenticated: Boolean = false,
     val bindAddress: String = "0.0.0.0:19132",
     val identityPath: String = "data/nethernet/server_identity_key.pem",
 )
 
 object MilkyWay {
     @JvmStatic
-    fun start(config: ServerConfig) {
+    fun start(config: ServerConfig = ServerConfig()) {
         check(
             MilkyWayNative.milkyway_start_with_config(
                 config.bindAddress,
