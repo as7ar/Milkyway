@@ -14,6 +14,7 @@ pub const MAX_WORLD_NAME_BYTES: usize = 64;
 pub const DEFAULT_MAX_LOADED_CHUNKS: usize = 4096;
 pub const MAX_BLOCK_PALETTE_ENTRIES: usize = SUB_CHUNK_VOLUME;
 pub const MAX_NETWORK_SUB_CHUNK_BYTES: usize = 64 * 1024;
+pub const MAX_NETWORK_CHUNK_DATA_SIZE: usize = 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct BlockStateId(pub u32);
@@ -573,7 +574,7 @@ impl ChunkColumn {
         write_var_i32(&mut data, 0);
         write_var_i32(&mut data, 0);
 
-        if data.len() > MAX_LEVEL_CHUNK_DATA_SIZE {
+        if data.len() > MAX_NETWORK_CHUNK_DATA_SIZE {
             return Err(ChunkSerializationError::SizeLimitExceeded);
         }
         Ok(EncodedChunk {
