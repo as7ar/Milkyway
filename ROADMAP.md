@@ -27,7 +27,7 @@ This document is the source of truth for implementation order, scope, and milest
 - [ ] A Bedrock client can complete the full connection and login flow.
 - [ ] A client can enter a world and perform basic gameplay.
 
-The existing NetherNet framing code is a protocol building block, not a functioning WebRTC transport. HTTP signaling, peer connection setup, ICE/STUN/TURN behavior, DTLS/SCTP data channels, identity/authentication, and runtime integration remain outstanding.
+The existing Nethernet framing code is a protocol building block, not a functioning WebRTC transport. M1 now adds a dedicated adapter crate over the MIT-licensed MCBRS-NetherNet implementation, pinned to a reviewed revision. HTTP signaling, peer connection setup, ICE/STUN/TURN behavior, DTLS/SCTP data channels, and identity/authentication are delegated to that transport dependency; MilkyWay-owned integration and compatibility tests remain outstanding.
 
 ## Milestones
 
@@ -56,10 +56,10 @@ Create a dedicated milkyway-network crate. Keep transport implementation separat
 
 Implementation order:
 
-1. [ ] Research and document the target Bedrock versions' NetherNet signaling and transport requirements.
-2. [ ] Define transport configuration, errors, lifecycle, and connection state types.
-3. [ ] Implement the signaling client and the required identity/signaling message flow.
-4. [ ] Integrate a WebRTC implementation with ICE connectivity and DTLS/SCTP.
+1. [x] Research and document the target Bedrock versions' NetherNet signaling and transport requirements.
+2. [x] Define the initial transport configuration, error, listener, and connection adapter types.
+3. [ ] Use the pinned MCBRS-NetherNet host implementation for HTTP signaling and identity/signaling until compatibility tests justify replacing it.
+4. [ ] Verify WebRTC ICE connectivity and DTLS/SCTP through MilkyWay-owned integration tests.
 5. [ ] Negotiate the ReliableDataChannel and UnreliableDataChannel channels.
 6. [ ] Integrate the existing NetherNet frame encoder/decoder with channel I/O.
 7. [ ] Implement connection timeout, disconnect, cancellation, and cleanup behavior.
@@ -184,9 +184,9 @@ Work only on M1 until its acceptance criteria are met. Do not start gameplay sys
 
 1. Audit current NetherNet framing and identify missing protocol behavior.
 2. Verify the target version's signaling, identity, ICE, and data-channel requirements against authoritative references and established implementations.
-3. Select and document the Rust WebRTC/signaling dependencies based on API maturity, licensing, platform support, and maintenance.
-4. Add crates/milkyway-network with a small transport abstraction and focused tests.
-5. Establish a local peer-to-peer integration test before wiring transport into the FFI or Kotlin API.
+3. [x] Select and pin the MIT-licensed MCBRS-NetherNet Rust transport after reviewing its API, dependencies, identity handling, limits, and end-to-end tests.
+4. [x] Add crates/milkyway-network as the MilkyWay-owned adapter around the transport dependency.
+5. Establish MilkyWay-owned local peer-to-peer integration tests before wiring transport into the FFI or Kotlin API.
 6. Integrate the working transport into milkyway::Server only after the transport crate passes its tests.
 
 ## Definition of done
