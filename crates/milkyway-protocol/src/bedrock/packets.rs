@@ -553,7 +553,7 @@ mod tests {
         let identity = serde_json::json!({
             "AuthenticationType": 0,
             "Token": "multiplayer.jwt",
-            "Certificate": "{\\"chain\\":[]}"
+            "Certificate": "{\"chain\":[]}"
         }).to_string();
         let envelope = LoginIdentityEnvelope::parse(&identity).unwrap();
         assert_eq!(envelope.authentication_type, LoginAuthenticationType::Full);
@@ -566,13 +566,13 @@ mod tests {
         let offline = serde_json::json!({
             "AuthenticationType": 2,
             "Token": "self-signed.jwt",
-            "Certificate": "{\\"chain\\":[]}"
+            "Certificate": "{\"chain\":[]}"
         }).to_string();
         let parsed = LoginIdentityEnvelope::parse(&offline).unwrap();
         assert_eq!(parsed.authentication_type, LoginAuthenticationType::SelfSigned);
         assert_eq!(parsed.token, "self-signed.jwt");
 
-        let legacy = r#"{\\"chain\\":[\\"one\\",\\"two\\",\\"three\\"]}"#;
+        let legacy = r#"{"chain":["one","two","three"]}"#;
         let parsed = LoginIdentityEnvelope::parse(legacy).unwrap();
         assert_eq!(parsed.authentication_type, LoginAuthenticationType::Full);
         assert_eq!(parsed.certificate_chain, ["one", "two", "three"]);
@@ -580,7 +580,7 @@ mod tests {
 
     #[test]
     fn preserves_guest_type_for_auth_policy_to_reject() {
-        let guest = r#"{\\"AuthenticationType\\":1,\\"Token\\":\\"guest.jwt\\"}"#;
+        let guest = r#"{"AuthenticationType":1,"Token":"guest.jwt"}"#;
         let parsed = LoginIdentityEnvelope::parse(guest).unwrap();
         assert_eq!(parsed.authentication_type, LoginAuthenticationType::Guest);
     }
@@ -592,11 +592,11 @@ mod tests {
             Err(CodecError::InvalidJson)
         );
         assert!(matches!(
-            LoginIdentityEnvelope::parse(r#"{\\"AuthenticationType\\":3,\\"Token\\":\\"x\\"}"#),
+            LoginIdentityEnvelope::parse(r#"{"AuthenticationType":3,"Token":"x"}"#),
             Err(CodecError::UnsupportedEnumValue { type_name: "LoginAuthenticationType", .. })
         ));
         assert!(matches!(
-            LoginIdentityEnvelope::parse(r#"{\\"AuthenticationType\\":0,\\"Token\\":\\"x\\",\\"Certificate\\":\\"{}\\"}"#),
+            LoginIdentityEnvelope::parse(r#"{"AuthenticationType":0,"Token":"x","Certificate":"{}"}"#),
             Err(CodecError::InvalidLoginEnvelope(_))
         ));
 
@@ -604,6 +604,7 @@ mod tests {
         for _ in 0..65 {
             nested = format!("[{nested}]");
         }
+        let nested: serde_json::Value = serde_json::from_str(&nested).unwrap();
         let certificate = serde_json::json!({"chain": [], "nested": nested}).to_string();
         let identity = serde_json::json!({
             "AuthenticationType": 0,
