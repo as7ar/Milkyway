@@ -8,8 +8,8 @@ use tokio::sync::{mpsc, watch, OwnedSemaphorePermit, Semaphore};
 use tokio::task::JoinHandle;
 
 pub use mcbrs_nethernet::{
-    Authorizer, Channel, ClientAuth, ClientIdentity, IceServer, JoinRequest, Message,
-    NetherNetConfig, ServerInfo,
+    Authorizer, Channel, ClientAuth, ClientIdentity, IceServer, JoinRequest, JwkSetVerifier,
+    Message, NetherNetConfig, ServerInfo, TokenVerifier,
 };
 
 use mcbrs_nethernet::{NetherNetConnection, NetherNetListener, ServerIdentity};
@@ -44,6 +44,8 @@ pub struct NetworkConfig {
     pub transport: NetherNetConfig,
     /// Maximum number of established or queued client connections.
     pub max_connections: usize,
+    /// Explicitly permits clients without verified identities; intended only for local testing.
+    pub allow_unauthenticated: bool,
 }
 
 impl NetworkConfig {
@@ -55,6 +57,7 @@ impl NetworkConfig {
             server_info,
             transport: NetherNetConfig::default(),
             max_connections: 128,
+            allow_unauthenticated: false,
         }
     }
 }
@@ -74,6 +77,14 @@ impl NetworkServer {
         if config.max_connections == 0 {
             return Err(NetworkError::InvalidConfiguration(
                 "max_connections must be greater than zero",
+            ));
+        }
+
+        if !config.allow_unauthenticated
+            && !matches!(&config.transport.client_auth, ClientAuth::Required(_))
+        {
+            return Err(NetworkError::InvalidConfiguration(
+                "client authentication must be required; allow_unauthenticated is for local testing only",
             ));
         }
 

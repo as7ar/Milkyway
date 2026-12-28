@@ -12,6 +12,7 @@ async fn exchanges_reliable_unreliable_and_fragmented_messages() {
     );
     config.identity_path = directory.path().join("server_identity_key.pem");
     config.transport.include_loopback_candidates = true;
+    config.allow_unauthenticated = true;
 
     let mut server = NetworkServer::bind(config).await.unwrap();
     let client = NetherNetClient::new(NetherNetClientConfig {
@@ -72,6 +73,22 @@ async fn exchanges_reliable_unreliable_and_fragmented_messages() {
     client_connection.close().await;
     server_connection.close().await;
     server.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn rejects_connections_without_required_client_authentication() {
+    let directory = tempfile::tempdir().unwrap();
+    let config = NetworkConfig::new(
+        "127.0.0.1:0".parse().unwrap(),
+        ServerInfo::default(),
+    );
+
+    let result = NetworkServer::bind(config).await;
+
+    assert!(matches!(
+        result,
+        Err(milkyway_network::NetworkError::InvalidConfiguration(_))
+    ));
 }
 
 #[tokio::test]
