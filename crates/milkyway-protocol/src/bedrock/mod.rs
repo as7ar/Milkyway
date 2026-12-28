@@ -3,10 +3,12 @@ mod compression;
 mod binary;
 mod packet;
 mod packets;
+mod resource_packs;
 mod version;
 
 pub use batch::{BatchError, BedrockBatch, BedrockPacket, MAX_BATCH_PACKETS, MAX_BATCH_SIZE};
 pub use compression::{BatchCompression, CompressionError, CompressionMode};
+pub use resource_packs::{ExperimentToggle, PackIdVersion, ResourcePackClientResponse, ResourcePackClientResponsePacket, ResourcePackInfo, ResourcePackStackEntry, ResourcePackStackPacket, ResourcePacksInfoPacket, MAX_RESOURCE_PACKS};
 pub use packets::{ClientToServerHandshakePacket, DisconnectMessages, DisconnectPacket, LoginAuthenticationType, LoginIdentityEnvelope, LoginPacket, LoginTokens, NetworkSettingsPacket, PacketCompressionAlgorithm, PlayStatus, PlayStatusPacket, RequestNetworkSettingsPacket, ServerToClientHandshakePacket, SctpRecoveryProfile, MAX_HANDSHAKE_TOKEN_SIZE, MAX_LOGIN_TOKENS_SIZE};
 pub use packet::{
     BedrockPacketCodec, PacketDescriptor, PacketDirection, PacketRegistry,
