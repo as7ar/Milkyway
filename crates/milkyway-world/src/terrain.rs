@@ -19,6 +19,8 @@ pub enum TerrainError {
     TooManyLayers,
     #[error("flat terrain layers overlap")]
     OverlappingLayers,
+    #[error("terrain dimension {actual:?} does not match world dimension {expected:?}")]
+    DimensionMismatch { expected: Dimension, actual: Dimension },
     #[error(transparent)]
     World(#[from] WorldError),
 }

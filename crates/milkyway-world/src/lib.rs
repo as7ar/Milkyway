@@ -446,6 +446,14 @@ impl ChunkColumn {
 }
 
 #[derive(Debug, thiserror::Error)]
+pub enum WorldGenerationError {
+    #[error(transparent)]
+    World(#[from] WorldError),
+    #[error(transparent)]
+    Terrain(#[from] TerrainError),
+}
+
+#[derive(Debug, thiserror::Error)]
 pub enum WorldLoadError {
     #[error(transparent)]
     World(#[from] WorldError),
@@ -520,6 +528,33 @@ impl World {
         let chunk = Arc::new(RwLock::new(ChunkColumn::new(position)));
         chunks.insert(position, chunk.clone());
         Ok(chunk)
+    }
+
+    pub async fn generate_chunk(
+        &self,
+        generator: &FlatGenerator,
+        position: ChunkPos,
+    ) -> Result<Arc<RwLock<ChunkColumn>>, WorldGenerationError> {
+        if let Some(chunk) = self.get_chunk(position).await {
+            return Ok(chunk);
+        }
+        if generator.dimension() != self.settings.dimension {
+            return Err(TerrainError::DimensionMismatch {
+                expected: self.settings.dimension,
+                actual: generator.dimension(),
+            }
+            .into());
+        }
+
+        let generated = generator.generate_chunk(position)?;
+        match self.insert_chunk(generated).await {
+            Ok(chunk) => Ok(chunk),
+            Err(WorldError::ChunkAlreadyLoaded(_)) => self
+                .get_chunk(position)
+                .await
+                .ok_or(WorldError::ChunkAlreadyLoaded(position).into()),
+            Err(error) => Err(error.into()),
+        }
     }
 
     pub async fn load_chunk(
@@ -737,6 +772,44 @@ mod tests {
             Err(WorldError::ChunkLimitExceeded { limit: 1 })
         );
         assert_eq!(world.chunk_count().await, 1);
+    }
+
+    #[tokio::test]
+    async fn world_generates_and_registers_chunks_idempotently() {
+        let world = World::new(WorldSettings::default()).unwrap();
+        let generator = FlatGenerator::new(
+            Dimension::Overworld,
+            vec![FlatLayer {
+                min_y: 0,
+                max_y_exclusive: 1,
+                block_state: BlockStateId(7),
+            }],
+        )
+        .unwrap();
+        let position = ChunkPos::new(-1, 2);
+
+        let first = world.generate_chunk(&generator, position).await.unwrap();
+        let second = world.generate_chunk(&generator, position).await.unwrap();
+        assert!(Arc::ptr_eq(&first, &second));
+        assert_eq!(world.chunk_count().await, 1);
+        assert_eq!(
+            first.read().await.get_block(0, 0, 0).unwrap(),
+            BlockStateId(7)
+        );
+
+        let wrong_dimension = FlatGenerator::new(
+            Dimension::Nether,
+            vec![FlatLayer {
+                min_y: 0,
+                max_y_exclusive: 1,
+                block_state: BlockStateId(1),
+            }],
+        )
+        .unwrap();
+        assert!(matches!(
+            world.generate_chunk(&wrong_dimension, ChunkPos::new(3, 3)).await,
+            Err(WorldGenerationError::Terrain(TerrainError::DimensionMismatch { .. }))
+        ));
     }
 
     #[test]
