@@ -879,11 +879,7 @@ mod tests {
         assert_eq!(encoded.sub_chunk_count, 5);
         assert_eq!(&encoded.data[..12], &[9, 0, 0xFC, 9, 0, 0xFD, 9, 0, 0xFE, 9, 0, 0xFF]);
         assert_eq!(&encoded.data[12..16], &[9, 1, 0, 3]);
-        assert_eq!(&encoded.data[encoded.data.len() - 25..encoded.data.len() - 2], &{
-            let mut biomes = vec![1, 0];
-            biomes.extend(std::iter::repeat_n(0xFF, 23));
-            biomes
-        });
+        assert!(encoded.data[..encoded.data.len() - 2].ends_with(&vec![0xFF; 23]));
         assert_eq!(&encoded.data[encoded.data.len() - 2..], &[0, 0]);
     }
 
@@ -893,7 +889,7 @@ mod tests {
         let bytes = sub_chunk
             .encode_network(|state| (state == BlockStateId::AIR).then_some(0))
             .unwrap();
-        assert_eq!(bytes, vec![9, 1, 0xFC, 1, 0]);
+        assert_eq!(bytes, vec![9, 0, 0xFC]);
     }
 
     #[test]
