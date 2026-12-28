@@ -6,6 +6,7 @@ use tokio::sync::RwLock;
 pub const CHUNK_SIZE: i32 = 16;
 pub const SUB_CHUNK_VOLUME: usize = 16 * 16 * 16;
 pub const MAX_WORLD_NAME_BYTES: usize = 64;
+pub const DEFAULT_MAX_LOADED_CHUNKS: usize = 4096;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct BlockStateId(pub u32);
@@ -88,6 +89,7 @@ pub struct WorldSettings {
     pub seed: i64,
     pub dimension: Dimension,
     pub spawn: BlockPos,
+    pub max_loaded_chunks: usize,
 }
 
 impl Default for WorldSettings {
@@ -97,6 +99,7 @@ impl Default for WorldSettings {
             seed: 0,
             dimension: Dimension::Overworld,
             spawn: BlockPos::new(0, 64, 0),
+            max_loaded_chunks: DEFAULT_MAX_LOADED_CHUNKS,
         }
     }
 }
@@ -105,6 +108,9 @@ impl WorldSettings {
     pub fn validate(&self) -> Result<(), WorldError> {
         if self.name.trim().is_empty() || self.name.len() > MAX_WORLD_NAME_BYTES {
             return Err(WorldError::InvalidWorldName);
+        }
+        if self.max_loaded_chunks == 0 {
+            return Err(WorldError::InvalidChunkLimit);
         }
         if !self.dimension.contains_y(self.spawn.y) {
             return Err(WorldError::PositionOutsideDimension {
@@ -119,8 +125,12 @@ impl WorldSettings {
 
 #[derive(Debug, thiserror::Error, Clone, PartialEq, Eq)]
 pub enum WorldError {
-    #[error("world name must contain 1 to {MAX_WORLD_NAME_BYTES} UTF-8 bytes")]
+    #[error("world name must contain 1 to 64 UTF-8 bytes")]
     InvalidWorldName,
+    #[error("max_loaded_chunks must be greater than zero")]
+    InvalidChunkLimit,
+    #[error("loaded chunk limit of {limit} has been reached")]
+    ChunkLimitExceeded { limit: usize },
     #[error("Y coordinate {y} is outside dimension range [{min_y}, {max_y})")]
     PositionOutsideDimension {
         y: i32,
@@ -308,16 +318,24 @@ impl World {
     pub async fn load_or_create_chunk(
         &self,
         position: ChunkPos,
-    ) -> Arc<RwLock<ChunkColumn>> {
+    ) -> Result<Arc<RwLock<ChunkColumn>>, WorldError> {
         if let Some(chunk) = self.get_chunk(position).await {
-            return chunk;
+            return Ok(chunk);
         }
 
         let mut chunks = self.chunks.write().await;
-        chunks
-            .entry(position)
-            .or_insert_with(|| Arc::new(RwLock::new(ChunkColumn::new(position))))
-            .clone()
+        if let Some(chunk) = chunks.get(&position) {
+            return Ok(chunk.clone());
+        }
+        if chunks.len() >= self.settings.max_loaded_chunks {
+            return Err(WorldError::ChunkLimitExceeded {
+                limit: self.settings.max_loaded_chunks,
+            });
+        }
+
+        let chunk = Arc::new(RwLock::new(ChunkColumn::new(position)));
+        chunks.insert(position, chunk.clone());
+        Ok(chunk)
     }
 
     pub async fn get_block(&self, position: BlockPos) -> Result<BlockStateId, WorldError> {
@@ -336,7 +354,12 @@ impl World {
         state: BlockStateId,
     ) -> Result<bool, WorldError> {
         self.validate_position(position)?;
-        let chunk = self.load_or_create_chunk(position.chunk_pos()).await;
+        let chunk_position = position.chunk_pos();
+        let chunk = match self.get_chunk(chunk_position).await {
+            Some(chunk) => chunk,
+            None if state == BlockStateId::AIR => return Ok(false),
+            None => self.load_or_create_chunk(chunk_position).await?,
+        };
         let mut chunk = chunk.write().await;
         chunk.set_block(position.local_x(), position.y, position.local_z(), state)
     }
