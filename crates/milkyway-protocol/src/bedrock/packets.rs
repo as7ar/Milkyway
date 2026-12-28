@@ -1,4 +1,4 @@
-use super::binary::{CodecError, Reader, Result, Writer};
+use super::binary::{CodecError, Reader, Result, Writer, DEFAULT_MAX_STRING_SIZE};
 use super::packet::{BedrockPacketCodec, LOGIN_PACKET_ID, NETWORK_SETTINGS_PACKET_ID, PLAY_STATUS_PACKET_ID, REQUEST_NETWORK_SETTINGS_PACKET_ID};
 use super::version::ProtocolVersion;
 
@@ -68,10 +68,35 @@ impl TryFrom<u8> for SctpRecoveryProfile {
     }
 }
 
+pub const MAX_LOGIN_TOKENS_SIZE: usize = DEFAULT_MAX_STRING_SIZE * 2 + 8;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoginTokens {
+    pub identity: String,
+    pub client: String,
+}
+
+impl LoginTokens {
+    fn encode(&self) -> Result<Vec<u8>> {
+        let mut writer = Writer::new(MAX_LOGIN_TOKENS_SIZE);
+        write_little_string(&mut writer, &self.identity)?;
+        write_little_string(&mut writer, &self.client)?;
+        Ok(writer.into_inner())
+    }
+
+    fn decode(input: &[u8]) -> Result<Self> {
+        let mut reader = Reader::new(input);
+        let identity = read_little_string(&mut reader)?;
+        let client = read_little_string(&mut reader)?;
+        ensure_consumed(&reader)?;
+        Ok(Self { identity, client })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoginPacket {
     pub client_network_version: i32,
-    pub connection_request: String,
+    pub tokens: LoginTokens,
 }
 
 impl BedrockPacketCodec for LoginPacket {
@@ -85,8 +110,9 @@ impl BedrockPacketCodec for LoginPacket {
                 protocol: version.number(),
             });
         }
+        let tokens = self.tokens.encode()?;
         writer.write_i32_be(self.client_network_version)?;
-        writer.write_string(&self.connection_request)
+        writer.write_bytes(&tokens)
     }
 
     fn decode_payload(version: ProtocolVersion, reader: &mut Reader<'_>) -> Result<Self> {
@@ -98,10 +124,34 @@ impl BedrockPacketCodec for LoginPacket {
                 protocol: version.number(),
             });
         }
-        let connection_request = reader.read_string()?;
+        let tokens = LoginTokens::decode(&reader.read_bytes(MAX_LOGIN_TOKENS_SIZE)?)?;
         ensure_consumed(reader)?;
-        Ok(Self { client_network_version, connection_request })
+        Ok(Self { client_network_version, tokens })
     }
+}
+
+fn write_little_string(writer: &mut Writer, value: &str) -> Result<()> {
+    if value.len() > DEFAULT_MAX_STRING_SIZE {
+        return Err(CodecError::LengthLimitExceeded {
+            length: value.len(),
+            limit: DEFAULT_MAX_STRING_SIZE,
+        });
+    }
+    let length = u32::try_from(value.len()).map_err(|_| CodecError::LengthOverflow)?;
+    writer.write_u32_le(length)?;
+    writer.write_slice(value.as_bytes())
+}
+
+fn read_little_string(reader: &mut Reader<'_>) -> Result<String> {
+    let length = usize::try_from(reader.read_u32_le()?).map_err(|_| CodecError::LengthOverflow)?;
+    if length > DEFAULT_MAX_STRING_SIZE {
+        return Err(CodecError::LengthLimitExceeded {
+            length,
+            limit: DEFAULT_MAX_STRING_SIZE,
+        });
+    }
+    let bytes = reader.read_slice(length)?;
+    String::from_utf8(bytes.to_vec()).map_err(|_| CodecError::InvalidUtf8)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -206,21 +256,31 @@ mod tests {
     use super::*;
 
     #[test]
-    fn login_packet_uses_big_endian_version_and_bounded_connection_request_string() {
+    fn login_packet_encodes_the_length_prefixed_little_endian_token_pair() {
         let packet = LoginPacket {
             client_network_version: 2225,
-            connection_request: "{\"chain\":[]}".to_owned(),
+            tokens: LoginTokens {
+                identity: "{}".to_owned(),
+                client: "x".to_owned(),
+            },
         };
         let mut writer = Writer::default();
         packet.encode_payload(ProtocolVersion::V1_26_60, &mut writer).unwrap();
-        assert_eq!(&writer.as_slice()[..4], &[0, 0, 0x08, 0xb1]);
+        assert_eq!(
+            writer.as_slice(),
+            &[0, 0, 0x08, 0xb1, 11, 2, 0, 0, 0, b'{', b'}', 1, 0, 0, 0, b'x']
+        );
+
         let mut reader = Reader::new(writer.as_slice());
         assert_eq!(LoginPacket::decode_payload(ProtocolVersion::V1_26_60, &mut reader).unwrap(), packet);
     }
 
     #[test]
-    fn login_packet_rejects_protocol_mismatch_and_oversized_connection_request() {
-        let packet = LoginPacket { client_network_version: 2225, connection_request: String::new() };
+    fn login_packet_rejects_protocol_mismatch_and_oversized_token_envelope() {
+        let packet = LoginPacket {
+            client_network_version: 2225,
+            tokens: LoginTokens { identity: String::new(), client: String::new() },
+        };
         let mut writer = Writer::default();
         assert!(matches!(
             packet.encode_payload(ProtocolVersion::V1_26_70, &mut writer),
@@ -228,13 +288,34 @@ mod tests {
         ));
         assert!(writer.is_empty());
 
-        let mut payload = vec![0, 0, 0x08, 0xb1];
-        payload.extend_from_slice(&[0x81, 0x80, 0x40]);
-        let mut reader = Reader::new(&payload);
+        let mut writer = Writer::default();
+        writer.write_i32_be(2225).unwrap();
+        writer.write_var_u32((MAX_LOGIN_TOKENS_SIZE + 1) as u32).unwrap();
+        let mut reader = Reader::new(writer.as_slice());
         assert!(matches!(
             LoginPacket::decode_payload(ProtocolVersion::V1_26_60, &mut reader),
             Err(CodecError::LengthLimitExceeded { .. })
         ));
+    }
+
+    #[test]
+    fn login_tokens_reject_oversized_little_endian_strings_and_trailing_bytes() {
+        let mut writer = Writer::default();
+        writer.write_u32_le((DEFAULT_MAX_STRING_SIZE + 1) as u32).unwrap();
+        let input = writer.into_inner();
+        assert!(matches!(
+            LoginTokens::decode(&input),
+            Err(CodecError::LengthLimitExceeded { .. })
+        ));
+
+        let mut writer = Writer::default();
+        write_little_string(&mut writer, "{}").unwrap();
+        write_little_string(&mut writer, "x").unwrap();
+        writer.write_u8(0xff).unwrap();
+        assert_eq!(
+            LoginTokens::decode(writer.as_slice()),
+            Err(CodecError::TrailingBytes(1))
+        );
     }
 
     #[test]
