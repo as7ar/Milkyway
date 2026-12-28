@@ -31,7 +31,7 @@ This document is the source of truth for implementation order, scope, and milest
 - [ ] A Bedrock client can complete the full connection and login flow.
 - [ ] A client can enter a world and perform basic gameplay.
 
-The initial in-house NetherNet framing prototype has been removed from the protocol crate because the transport dependency already owns framing, fragmentation, and reassembly. Keeping two implementations would create unnecessary protocol drift. M1 currently uses a dedicated adapter over the MIT-licensed MCBRS-NetherNet implementation, pinned to a reviewed revision. This is a provisional choice, not a permanent commitment. The Apache-2.0 bedrock-crustaceans/nethernet project is also being evaluated because its Sans-I/O core and Tokio adapter offer a useful separation of protocol state from runtime I/O, and it has dedicated HTTP signaling integration tests. However, the inspected project version is 0.1.1 and the reviewed evidence does not yet establish the same retail Bedrock client result recorded by MCBRS-NetherNet. The current MCBRS revision records a successful retail Bedrock connection through identity validation, signed answer acceptance, data-channel establishment, and receipt of RequestNetworkSettings (protocol 2225). Therefore MCBRS remains the provisional choice based on client-compatibility evidence, not familiarity. A replacement must demonstrate at least equivalent retail-client compatibility plus stronger security, load, cancellation, and resource-bound behavior before adoption. The adapter enforces a bounded queue and a hard cap on established/queued connections.
+The initial in-house NetherNet framing prototype has been removed from the protocol crate because the transport dependency already owns framing, fragmentation, and reassembly. Keeping two implementations would create unnecessary protocol drift. M1 currently uses a dedicated adapter over the MIT-licensed MCBRS-NetherNet implementation, pinned to a reviewed revision. This is a provisional choice, not a permanent commitment. The Apache-2.0 bedrock-crustaceans/nethernet project is also being evaluated because its Sans-I/O core and Tokio adapter offer a useful separation of protocol state from runtime I/O, and it has dedicated HTTP signaling integration tests. However, the inspected project version is 0.1.1 and the reviewed evidence does not yet establish the same retail Bedrock client result recorded by MCBRS-NetherNet. The current MCBRS revision records a successful retail Bedrock connection through identity validation, signed answer acceptance, data-channel establishment, and receipt of RequestNetworkSettings (protocol 2225). Therefore MCBRS remains the provisional choice based on client-compatibility evidence, not familiarity. A replacement must demonstrate at least equivalent retail-client compatibility plus stronger security, load, cancellation, and resource-bound behavior before adoption. The adapter enforces a bounded queue and a hard cap on established/queued connections. It also fails closed unless client identity verification is configured as required; unauthenticated mode must be explicitly enabled for local testing.
 
 ## Milestones
 
@@ -63,13 +63,14 @@ Implementation order:
 1. [x] Research and document the target Bedrock versions' NetherNet signaling and transport requirements.
 2. [x] Define the initial transport configuration, error, listener, and connection adapter types.
 3. [x] Add a bounded established-connection queue and hard connection cap; reject excess sessions instead of allowing unbounded queue growth.
-4. [ ] Re-evaluate MCBRS-NetherNet against alternative implementations, including the Sans-I/O bedrock-crustaceans/nethernet stack, before the transport API is considered stable.
-5. [x] Verify local WebRTC ICE connectivity and DTLS/SCTP through a MilkyWay-owned integration test.
-6. [x] Negotiate and verify the ReliableDataChannel and UnreliableDataChannel channels.
-7. [x] Delegate NetherNet framing, fragmentation, and reassembly to the selected transport; keep the Bedrock protocol layer above transport payloads.
-8. [ ] Implement connection timeout, disconnect, cancellation, and cleanup behavior.
-9. [ ] Add bounded per-connection queues and configurable resource limits.
-10. [ ] Add transport-level integration tests and diagnostics.
+4. [x] Require verified client identity by default; permit unauthenticated connections only through an explicit local-testing option.
+5. [ ] Re-evaluate MCBRS-NetherNet against alternative implementations, including the Sans-I/O bedrock-crustaceans/nethernet stack, before the transport API is considered stable.
+6. [x] Verify local WebRTC ICE connectivity and DTLS/SCTP through a MilkyWay-owned integration test.
+7. [x] Negotiate and verify the ReliableDataChannel and UnreliableDataChannel channels.
+8. [x] Delegate NetherNet framing, fragmentation, and reassembly to the selected transport; keep the Bedrock protocol layer above transport payloads.
+9. [ ] Implement connection timeout, disconnect, cancellation, and cleanup behavior.
+10. [ ] Add bounded per-connection queues and configurable resource limits.
+11. [ ] Add transport-level integration tests and diagnostics.
 
 **Acceptance criteria**
 - Two local test peers can establish a WebRTC connection through the implemented signaling path.
