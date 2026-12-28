@@ -1392,7 +1392,10 @@ version = "0.1.0"
 [[package]]
 name = "milkyway-world"
 version = "0.1.0"
-
+dependencies = [
+ "thiserror",
+ "tokio",
+]
 [[package]]
 name = "mime"
 version = "0.3.18"
