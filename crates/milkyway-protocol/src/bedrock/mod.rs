@@ -1,10 +1,12 @@
 mod batch;
+mod compression;
 mod binary;
 mod packet;
 mod packets;
 mod version;
 
 pub use batch::{BatchError, BedrockBatch, BedrockPacket, MAX_BATCH_PACKETS, MAX_BATCH_SIZE};
+pub use compression::{BatchCompression, CompressionError, CompressionMode};
 pub use packets::{NetworkSettingsPacket, PacketCompressionAlgorithm, RequestNetworkSettingsPacket, SctpRecoveryProfile};
 pub use packet::{
     BedrockPacketCodec, PacketDescriptor, PacketDirection, PacketRegistry,
