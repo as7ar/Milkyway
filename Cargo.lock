@@ -1324,6 +1324,7 @@ dependencies = [
  "milkyway-protocol",
  "milkyway-scheduler",
  "milkyway-world",
+ "serde_json",
  "tempfile",
  "thiserror",
  "tokio",
