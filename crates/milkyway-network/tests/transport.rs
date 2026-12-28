@@ -436,3 +436,42 @@ async fn remote_disconnect_releases_connection_capacity() {
     second_server_connection.close().await;
     server.shutdown().await.unwrap();
 }
+
+
+#[tokio::test]
+async fn shutdown_closes_connections_waiting_in_the_accept_queue() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut config = NetworkConfig::new(
+        "127.0.0.1:0".parse().unwrap(),
+        ServerInfo::default(),
+    );
+    config.identity_path = directory.path().join("server_identity_key.pem");
+    config.transport.include_loopback_candidates = true;
+    config.allow_unauthenticated = true;
+
+    let server = NetworkServer::bind(config).await.unwrap();
+    let client = NetherNetClient::new(NetherNetClientConfig {
+        udp_bind_addrs: vec!["127.0.0.1:0".parse().unwrap()],
+        include_loopback_candidates: true,
+        ..Default::default()
+    })
+    .unwrap();
+    let url = format!("http://{}", server.local_addr());
+    let (client_connection, _) = tokio::time::timeout(
+        Duration::from_secs(15),
+        client.connect(&url, "milkyway-shutdown-queued"),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+
+    server.shutdown().await.unwrap();
+
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !client_connection.is_closed() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("shutdown must drop and close queued server connections");
+}
