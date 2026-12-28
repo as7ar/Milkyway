@@ -170,7 +170,14 @@ async fn run_login_exchange(
     config: &SessionConfig,
     shutdown: &mut watch::Receiver<bool>,
 ) -> Result<()> {
-    let Some(message) = receive_message(connection, shutdown, config.login_timeout).await? else {
+    let Some(message) = receive_message_or_disconnect(
+        connection,
+        shutdown,
+        config.login_timeout,
+        ProtocolVersion::V1_26_60,
+        None,
+        "Timed out waiting for RequestNetworkSettings.",
+    ).await? else {
         return Ok(());
     };
     if message.channel != Channel::Reliable {
@@ -243,7 +250,14 @@ async fn run_login_exchange(
 
     let compression =
         BatchCompression::negotiated(PacketCompressionAlgorithm::Zlib, config.compression_threshold);
-    let Some(message) = receive_message(connection, shutdown, config.idle_timeout).await? else {
+    let Some(message) = receive_message_or_disconnect(
+        connection,
+        shutdown,
+        config.idle_timeout,
+        version,
+        Some(&compression),
+        "Timed out waiting for Login.",
+    ).await? else {
         return Ok(());
     };
     if message.channel != Channel::Reliable {
@@ -332,6 +346,23 @@ async fn run_login_exchange(
     };
     send_disconnect(connection, version, 46, reason, Some(&compression)).await?;
     Ok(())
+}
+
+async fn receive_message_or_disconnect(
+    connection: &NetworkConnection,
+    shutdown: &mut watch::Receiver<bool>,
+    duration: Duration,
+    version: ProtocolVersion,
+    compression: Option<&BatchCompression>,
+    timeout_message: &str,
+) -> Result<Option<Message>> {
+    match receive_message(connection, shutdown, duration).await {
+        Err(ServerError::SessionTimeout) => {
+            send_disconnect(connection, version, 32, timeout_message, compression).await?;
+            Ok(None)
+        }
+        result => result,
+    }
 }
 
 async fn receive_message(
@@ -533,4 +564,77 @@ mod tests {
             .unwrap();
         assert!(timeout(Duration::from_secs(5), client.recv()).await.unwrap().is_none());
     }
+
+    #[tokio::test]
+    async fn initial_request_timeout_sends_disconnect() {
+        let directory = tempdir().unwrap();
+        let mut config = ServerConfig::new(network_config(
+            directory.path().join("server_identity_key.pem"),
+        ));
+        config.login_timeout = Duration::from_millis(100);
+        let runtime = ServerRuntime::bind(config).await.unwrap();
+        let addr = runtime.local_addr();
+        let (shutdown, shutdown_rx) = watch::channel(false);
+        let task = tokio::spawn(runtime.run(shutdown_rx));
+        let client = connect(addr, "milkyway-runtime-timeout").await;
+
+        let message = timeout(Duration::from_secs(5), client.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let batch = BedrockBatch::decode(&message.payload).unwrap();
+        let mut reader = Reader::new(&batch.packets()[0].payload);
+        let disconnect =
+            DisconnectPacket::decode_payload(ProtocolVersion::V1_26_60, &mut reader).unwrap();
+        assert_eq!(disconnect.reason, 32);
+
+        client.close().await;
+        shutdown.send(true).unwrap();
+        timeout(Duration::from_secs(5), task)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn serves_network_settings_for_concurrent_sessions() {
+        let directory = tempdir().unwrap();
+        let config = ServerConfig::new(network_config(
+            directory.path().join("server_identity_key.pem"),
+        ));
+        let runtime = ServerRuntime::bind(config).await.unwrap();
+        let addr = runtime.local_addr();
+        let (shutdown, shutdown_rx) = watch::channel(false);
+        let task = tokio::spawn(runtime.run(shutdown_rx));
+        let (first, second) = tokio::join!(
+            connect(addr, "milkyway-runtime-first"),
+            connect(addr, "milkyway-runtime-second")
+        );
+        let request = encode_packet(
+            &RequestNetworkSettingsPacket { client_network_version: 2225 },
+            ProtocolVersion::V1_26_60,
+        ).unwrap();
+        first.send(&request).await.unwrap();
+        second.send(&request).await.unwrap();
+
+        for client in [&first, &second] {
+            let message = timeout(Duration::from_secs(5), client.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            let batch = BedrockBatch::decode(&message.payload).unwrap();
+            assert_eq!(batch.packets()[0].id, 143);
+        }
+
+        first.close().await;
+        second.close().await;
+        shutdown.send(true).unwrap();
+        timeout(Duration::from_secs(5), task)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+    }
+
 }
