@@ -82,7 +82,7 @@ Implementation order:
 
 ### M2 — Bedrock protocol foundation
 
-**Priority: Active / partial implementation exists**
+**Status: Complete (wire-codec foundation; runtime integration is M3 and authentication is M4)**
 
 Continue in milkyway-protocol.
 
@@ -94,9 +94,11 @@ Compression framing is disabled before negotiation. After `NetworkSettings`, eac
 - [x] Add packet trait and version-aware packet registry.
 - [x] Implement initial RequestNetworkSettings and versioned NetworkSettings packet encode/decode with strict bounds checking.
 - [x] Implement bounded compression framing and batch compression/decompression for negotiated raw DEFLATE, raw Snappy, and uncompressed batches.
-- [ ] Implement encryption primitives and packet encryption state required by the target login flow.
-- [ ] Add golden tests using captured or independently verified protocol fixtures.
-- [ ] Document supported Bedrock protocol versions.
+- [x] Add bounded Login/LoginTokens framing and parse the identity envelope with chain and JSON-depth limits.
+- [x] Add PlayStatus, ServerToClientHandshake, ClientToServerHandshake, and Disconnect packet codecs.
+- [x] Add golden byte fixtures based on versioned protocol schemas and independent raw-compression fixtures.
+- [x] Document supported Bedrock protocol versions and distinguish codec coverage from retail-client compatibility.
+- [ ] Generate the server handshake WebToken and verify the complete login sequence with a retail client; this is part of M4.
 
 **Acceptance criteria**
 - Codec round-trip tests pass for all supported primitive and packet types.
@@ -104,6 +106,8 @@ Compression framing is disabled before negotiation. After `NetworkSettings`, eac
 - Packet fixtures match the documented wire format for each supported protocol version.
 
 ### M3 — Server networking and connection lifecycle
+
+**Priority: Active**
 
 - [ ] Integrate milkyway-network into the server runtime.
 - [ ] Add listener/server configuration and graceful startup/shutdown.
@@ -119,10 +123,11 @@ Compression framing is disabled before negotiation. After `NetworkSettings`, eac
 
 ### M4 — Authentication and Bedrock login
 
-- [ ] Implement the target version's login packet sequence.
-- [ ] Parse and validate client identity data and JWT chains.
-- [ ] Implement the required authentication and encryption handshake.
-- [ ] Negotiate compression and resource-pack flow.
+- [ ] Implement the target version's login state machine using the completed packet codecs.
+- [ ] Verify the NetherNet GameServerToken against Mojang JWKS and bind it to the signaling identity.
+- [ ] Validate client-data JWT signatures with the verified client public key.
+- [ ] Generate the ServerToClientHandshake WebToken and validate the ClientToServerHandshake response; confirm packet-encryption behavior for NetherNet with a retail client.
+- [ ] Implement resource-pack negotiation.
 - [ ] Create and destroy player sessions safely.
 - [ ] Handle invalid credentials, incompatible protocol versions, and interrupted logins.
 
@@ -188,15 +193,15 @@ Implement the public API in modules/milkyway-api and the runtime/loader in a sep
 
 ## Immediate execution plan
 
-M1's NetherNet transport adapter is complete. M2 is active. Continue protocol correctness and the complete Bedrock login path; do not start gameplay systems or expand the public plugin API before a client can log in.
+M1 transport and M2 wire-codec foundations are complete. M3 is active. Integrate the transport into the server runtime before expanding gameplay or the public plugin API.
 
-1. [x] Correct NetherNet batch framing by removing the RakNet-only `0xFE` marker.
-2. [x] Implement bounded binary primitives and version-aware packet codecs for `RequestNetworkSettings` and `NetworkSettings`.
-3. [x] Implement negotiated batch compression using raw DEFLATE, raw Snappy, and uncompressed framing with strict input/output limits.
-4. [ ] Add verified packet fixtures for each supported protocol version and document the supported client matrix.
-5. [ ] Implement the encryption state and handshake packet sequence required by the target login flow.
-6. [ ] Implement Login packet parsing and validation, including the identity JWT chain.
-7. Defer runtime integration into `milkyway::Server` to M3, where connection-state ownership and coordinated shutdown will be implemented.
+1. [ ] Integrate milkyway-network into milkyway::Server with explicit ownership of the listener and accepted sessions.
+2. [ ] Add a bounded per-session packet inbox and a single owner for each connection's state.
+3. [ ] Implement transport-connected, network-settings, login-pending, authenticated, and disconnected state transitions.
+4. [ ] Add handshake/login deadlines, idle timeouts, cancellation, and deterministic session cleanup.
+5. [ ] Make shutdown stop accepts, reject new sessions, close queued and active connections, and join all runtime tasks.
+6. [ ] Add concurrent-session, overload, timeout, cancellation, and shutdown integration tests.
+7. Defer JWT validation and the full Bedrock login exchange to M4; keep the M3 runtime fail-closed until an authenticator is configured.
 
 ## Definition of done
 

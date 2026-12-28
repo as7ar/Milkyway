@@ -10,6 +10,7 @@ The server engine and protocol implementation are written in Rust. The public ex
 
 - `crates/`: Rust workspace
   - `milkyway`: server engine and lifecycle
+  - `milkyway-network`: NetherNet transport adapter
   - `milkyway-ffi`: C ABI used by the JVM API
   - `milkyway-protocol`: Bedrock packet types and wire codecs
   - `milkyway-world`: world model
@@ -36,9 +37,11 @@ Applications using the Kotlin API must enable native access when starting the JV
 java --enable-native-access=ALL-UNNAMED ...
 ```
 
-## Networking
+## Networking and protocol status
 
-Modern Bedrock clients use NetherNet, a WebRTC-based transport. The protocol crate now includes the two NetherNet data-channel labels and message framing, including reliable-channel fragmentation and reassembly. HTTP signaling, WebRTC peer connections, identity assertions, authentication, player sessions, compression negotiation, chunks, and gameplay are not implemented yet.
+Modern Bedrock clients use NetherNet, a WebRTC-based transport. milkyway-network wraps the pinned MCBRS-NetherNet implementation and provides HTTP signaling, peer connections, bounded connection queues, connection caps, and shutdown handling. Client identity verification is fail-closed and pluggable; production verifier setup and login authentication are still being integrated.
+
+milkyway-protocol currently has wire-codec coverage for Bedrock 1.26.60 (protocol 2225) and 1.26.70 (protocol 2259). It includes versioned network settings, bounded batch compression, login token framing, handshake and disconnect packet codecs. This is protocol codec coverage, not a claim that a retail client can complete login yet. See docs/protocol-support.md and ROADMAP.md.
 
 ## References
 
