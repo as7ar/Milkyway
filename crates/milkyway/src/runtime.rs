@@ -223,6 +223,7 @@ struct SessionConfig {
     idle_timeout: Duration,
     compression_threshold: u16,
     auth_verifier: Option<std::sync::Arc<dyn TokenVerifier>>,
+    handshake_signer: Arc<BedrockHandshakeSigner>,
 }
 
 async fn handle_connection(

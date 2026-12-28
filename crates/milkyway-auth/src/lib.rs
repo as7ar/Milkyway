@@ -94,7 +94,6 @@ pub struct BedrockHandshakeSigner {
 
 impl BedrockHandshakeSigner {
     pub fn from_pkcs8_pem(pem: &str) -> Result<Self, AuthError> {
-        use p384::elliptic_curve::sec1::ToEncodedPoint;
         use p384::pkcs8::EncodePublicKey as _;
 
         let signing_key =
