@@ -89,7 +89,7 @@ Continue in milkyway-protocol.
 - [x] Initial Bedrock batch framing implementation.
 - [x] Add bounded binary reader/writer primitives.
 - [x] Add VarInt, VarLong, little-endian numeric, string, UUID, and byte-array codecs.
-- [ ] Add packet trait and version-aware packet registry.
+- [x] Add packet trait and version-aware packet registry.
 - [ ] Implement packet encode/decode with strict bounds checking.
 - [ ] Implement compression negotiation and batch compression/decompression.
 - [ ] Implement encryption primitives and packet encryption state required by the target login flow.

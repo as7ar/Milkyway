@@ -73,6 +73,12 @@ impl<'a> Reader<'a> {
             value => Err(CodecError::InvalidBoolean(value)),
         }
     }
+    pub fn read_u16_be(&mut self) -> Result<u16> { Ok(u16::from_be_bytes(self.read_slice(2)?.try_into().unwrap())) }
+    pub fn read_i16_be(&mut self) -> Result<i16> { Ok(i16::from_be_bytes(self.read_slice(2)?.try_into().unwrap())) }
+    pub fn read_u32_be(&mut self) -> Result<u32> { Ok(u32::from_be_bytes(self.read_slice(4)?.try_into().unwrap())) }
+    pub fn read_i32_be(&mut self) -> Result<i32> { Ok(i32::from_be_bytes(self.read_slice(4)?.try_into().unwrap())) }
+    pub fn read_u64_be(&mut self) -> Result<u64> { Ok(u64::from_be_bytes(self.read_slice(8)?.try_into().unwrap())) }
+    pub fn read_i64_be(&mut self) -> Result<i64> { Ok(i64::from_be_bytes(self.read_slice(8)?.try_into().unwrap())) }
     pub fn read_u16_le(&mut self) -> Result<u16> { Ok(u16::from_le_bytes(self.read_slice(2)?.try_into().unwrap())) }
     pub fn read_i16_le(&mut self) -> Result<i16> { Ok(i16::from_le_bytes(self.read_slice(2)?.try_into().unwrap())) }
     pub fn read_u32_le(&mut self) -> Result<u32> { Ok(u32::from_le_bytes(self.read_slice(4)?.try_into().unwrap())) }
@@ -177,6 +183,12 @@ impl Writer {
     pub fn write_u8(&mut self, value: u8) -> Result<()> { self.write_slice(&[value]) }
     pub fn write_i8(&mut self, value: i8) -> Result<()> { self.write_u8(value as u8) }
     pub fn write_bool(&mut self, value: bool) -> Result<()> { self.write_u8(u8::from(value)) }
+    pub fn write_u16_be(&mut self, value: u16) -> Result<()> { self.write_slice(&value.to_be_bytes()) }
+    pub fn write_i16_be(&mut self, value: i16) -> Result<()> { self.write_slice(&value.to_be_bytes()) }
+    pub fn write_u32_be(&mut self, value: u32) -> Result<()> { self.write_slice(&value.to_be_bytes()) }
+    pub fn write_i32_be(&mut self, value: i32) -> Result<()> { self.write_slice(&value.to_be_bytes()) }
+    pub fn write_u64_be(&mut self, value: u64) -> Result<()> { self.write_slice(&value.to_be_bytes()) }
+    pub fn write_i64_be(&mut self, value: i64) -> Result<()> { self.write_slice(&value.to_be_bytes()) }
     pub fn write_u16_le(&mut self, value: u16) -> Result<()> { self.write_slice(&value.to_le_bytes()) }
     pub fn write_i16_le(&mut self, value: i16) -> Result<()> { self.write_slice(&value.to_le_bytes()) }
     pub fn write_u32_le(&mut self, value: u32) -> Result<()> { self.write_slice(&value.to_le_bytes()) }
@@ -243,6 +255,20 @@ impl Writer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn round_trips_big_endian_integer_types() {
+        let mut writer = Writer::default();
+        writer.write_i16_be(-1234).unwrap();
+        writer.write_i32_be(0x12345678).unwrap();
+        writer.write_i64_be(-123456789).unwrap();
+
+        let mut reader = Reader::new(writer.as_slice());
+        assert_eq!(reader.read_i16_be().unwrap(), -1234);
+        assert_eq!(reader.read_i32_be().unwrap(), 0x12345678);
+        assert_eq!(reader.read_i64_be().unwrap(), -123456789);
+        assert!(reader.is_empty());
+    }
 
     #[test]
     fn round_trips_numeric_types_and_uuid() {

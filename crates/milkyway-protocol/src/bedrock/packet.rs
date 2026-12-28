@@ -1,0 +1,100 @@
+use super::binary::{Reader, Writer};
+use super::version::ProtocolVersion;
+
+pub const REQUEST_NETWORK_SETTINGS_PACKET_ID: u32 = 193;
+pub const NETWORK_SETTINGS_PACKET_ID: u32 = 143;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PacketDirection {
+    ClientToServer,
+    ServerToClient,
+    Bidirectional,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PacketDescriptor {
+    pub id: u32,
+    pub name: &'static str,
+    pub direction: PacketDirection,
+    pub first_protocol: ProtocolVersion,
+    pub last_protocol: ProtocolVersion,
+}
+
+impl PacketDescriptor {
+    pub const fn supports(self, version: ProtocolVersion) -> bool {
+        version.0 >= self.first_protocol.0 && version.0 <= self.last_protocol.0
+    }
+}
+
+const PACKET_DESCRIPTORS: &[PacketDescriptor] = &[
+    PacketDescriptor {
+        id: REQUEST_NETWORK_SETTINGS_PACKET_ID,
+        name: "RequestNetworkSettings",
+        direction: PacketDirection::ClientToServer,
+        first_protocol: ProtocolVersion::V1_26_60,
+        last_protocol: ProtocolVersion::V1_26_70,
+    },
+    PacketDescriptor {
+        id: NETWORK_SETTINGS_PACKET_ID,
+        name: "NetworkSettings",
+        direction: PacketDirection::ServerToClient,
+        first_protocol: ProtocolVersion::V1_26_60,
+        last_protocol: ProtocolVersion::V1_26_70,
+    },
+];
+
+#[derive(Debug, Clone, Copy)]
+pub struct PacketRegistry {
+    version: ProtocolVersion,
+}
+
+impl PacketRegistry {
+    pub fn new(version: ProtocolVersion) -> Option<Self> {
+        ProtocolVersion::from_number(version.number()).map(|_| Self { version })
+    }
+
+    pub const fn version(self) -> ProtocolVersion { self.version }
+
+    pub fn get_by_id(self, id: u32) -> Option<&'static PacketDescriptor> {
+        PACKET_DESCRIPTORS.iter().find(|packet| packet.id == id && packet.supports(self.version))
+    }
+
+    pub fn get_by_name(self, name: &str) -> Option<&'static PacketDescriptor> {
+        PACKET_DESCRIPTORS.iter().find(|packet| packet.name == name && packet.supports(self.version))
+    }
+
+    pub fn packets(self) -> impl Iterator<Item = &'static PacketDescriptor> {
+        PACKET_DESCRIPTORS.iter().filter(move |packet| packet.supports(self.version))
+    }
+}
+
+pub trait BedrockPacketCodec: Sized {
+    const ID: u32;
+
+    fn encode_payload(&self, version: ProtocolVersion, writer: &mut Writer) -> super::binary::Result<()>;
+    fn decode_payload(version: ProtocolVersion, reader: &mut Reader<'_>) -> super::binary::Result<Self>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn registry_resolves_packet_ids_and_directions_for_supported_versions() {
+        for version in [ProtocolVersion::V1_26_60, ProtocolVersion::V1_26_70] {
+            let registry = PacketRegistry::new(version).unwrap();
+            let request = registry.get_by_id(REQUEST_NETWORK_SETTINGS_PACKET_ID).unwrap();
+            let settings = registry.get_by_name("NetworkSettings").unwrap();
+
+            assert_eq!(request.direction, PacketDirection::ClientToServer);
+            assert_eq!(settings.id, NETWORK_SETTINGS_PACKET_ID);
+            assert_eq!(settings.direction, PacketDirection::ServerToClient);
+            assert_eq!(registry.packets().count(), 2);
+        }
+    }
+
+    #[test]
+    fn registry_rejects_unsupported_protocol_versions() {
+        assert!(PacketRegistry::new(ProtocolVersion(2272)).is_none());
+    }
+}
