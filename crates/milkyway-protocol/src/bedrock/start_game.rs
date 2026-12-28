@@ -662,7 +662,7 @@ fn validate_packet(packet: &StartGamePacket) -> Result<()> {
         });
     }
     if packet.settings.game_rules.iter().any(|rule| {
-        matches!(rule.value, GameRuleValue::Float(value) if !value.is_finite())
+        matches!(&rule.value, GameRuleValue::Float(value) if !value.is_finite())
     }) {
         return Err(CodecError::InvalidPacketFields(
             "game rule float values must be finite",
