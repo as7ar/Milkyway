@@ -3,22 +3,18 @@ package kr.asxar.milkyway
 import kr.asxar.milkyway.internal.MilkyWayNative
 
 data class ServerConfig(
-    val port: Int = 19132,
-    val bindLocalhost: Boolean = false,
+    val bindAddress: String = "0.0.0.0:19132",
+    val identityPath: String = "data/nethernet/server_identity_key.pem",
     val allowUnauthenticated: Boolean = false,
-) {
-    init {
-        require(port in 1..65535) { "Port must be between 1 and 65535" }
-    }
-}
+)
 
 object MilkyWay {
     @JvmStatic
-    fun start(config: ServerConfig) {
+    fun start(config: ServerConfig = ServerConfig()) {
         check(
             MilkyWayNative.milkyway_start_with_config(
-                config.port,
-                if (config.bindLocalhost) 1 else 0,
+                config.bindAddress,
+                config.identityPath,
                 if (config.allowUnauthenticated) 1 else 0,
             ),
             "start",

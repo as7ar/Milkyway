@@ -44,26 +44,6 @@ pub struct ServerConfig {
 }
 
 impl ServerConfig {
-    pub fn from_bind_options(
-        port: u16,
-        bind_localhost: bool,
-        allow_unauthenticated: bool,
-    ) -> Self {
-        let address = if bind_localhost {
-            std::net::Ipv4Addr::LOCALHOST
-        } else {
-            std::net::Ipv4Addr::UNSPECIFIED
-        };
-        let identity_path = std::env::var_os("MILKYWAY_IDENTITY_PATH")
-            .map(std::path::PathBuf::from)
-            .unwrap_or_else(|| std::path::PathBuf::from("data/nethernet/server_identity_key.pem"));
-        Self::from_bind_address(
-            SocketAddr::new(address.into(), port),
-            identity_path,
-            allow_unauthenticated,
-        )
-    }
-
     pub fn from_bind_address(
         signaling_addr: SocketAddr,
         identity_path: std::path::PathBuf,
