@@ -4,4 +4,8 @@ plugins {
 
 rootProject.name = "MilkyWay"
 
-include("modules:milkyway-api")
+include(
+    "modules:milkyway-api",
+    "modules:milkyway-runtime",
+    "modules:milkyway-plugin",
+)

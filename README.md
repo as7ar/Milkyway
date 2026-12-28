@@ -1,5 +1,7 @@
 # MilkyWay
 
+[![CI](https://github.com/as7ar/Milkyway/actions/workflows/ci.yml/badge.svg)](https://github.com/as7ar/Milkyway/actions/workflows/ci.yml)
+
 MilkyWay is an independent Minecraft: Bedrock Edition server project.
 
 The server engine and protocol implementation are written in Rust. The public extension API is written in Kotlin. Java is used only where JVM interoperability requires it.
@@ -27,8 +29,6 @@ The server engine and protocol implementation are written in Rust. The public ex
 ```sh
 ./gradlew :modules:milkyway-api:build
 ```
-
-FassionFruit automatically builds the Rust FFI crate, extracts its exported C ABI declarations, generates Java bindings, and packages the native library into the API JAR. No crate `build.rs` or manually maintained FFM interface is required.
 
 Applications using the Kotlin API must enable native access when starting the JVM:
 
