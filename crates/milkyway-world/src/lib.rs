@@ -4,7 +4,9 @@ use std::sync::Arc;
 use tokio::sync::RwLock;
 
 mod storage;
+mod terrain;
 pub use storage::{StorageError, WorldStorage};
+pub use terrain::{FlatGenerator, FlatLayer, TerrainError, MAX_TERRAIN_LAYERS};
 
 pub const CHUNK_SIZE: i32 = 16;
 pub const SUB_CHUNK_VOLUME: usize = 16 * 16 * 16;
@@ -135,6 +137,8 @@ pub enum WorldError {
     InvalidChunkLimit,
     #[error("loaded chunk limit of {limit} has been reached")]
     ChunkLimitExceeded { limit: usize },
+    #[error("chunk {0:?} is already loaded")]
+    ChunkAlreadyLoaded(ChunkPos),
     #[error("Y coordinate {y} is outside dimension range [{min_y}, {max_y})")]
     PositionOutsideDimension {
         y: i32,
@@ -466,6 +470,25 @@ impl World {
 
     pub fn settings(&self) -> &WorldSettings {
         &self.settings
+    }
+
+    pub async fn insert_chunk(
+        &self,
+        chunk: ChunkColumn,
+    ) -> Result<Arc<RwLock<ChunkColumn>>, WorldError> {
+        let position = chunk.position();
+        let mut chunks = self.chunks.write().await;
+        if chunks.contains_key(&position) {
+            return Err(WorldError::ChunkAlreadyLoaded(position));
+        }
+        if chunks.len() >= self.settings.max_loaded_chunks {
+            return Err(WorldError::ChunkLimitExceeded {
+                limit: self.settings.max_loaded_chunks,
+            });
+        }
+        let chunk = Arc::new(RwLock::new(chunk));
+        chunks.insert(position, chunk.clone());
+        Ok(chunk)
     }
 
     pub async fn chunk_count(&self) -> usize {
