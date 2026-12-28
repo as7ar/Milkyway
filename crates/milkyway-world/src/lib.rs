@@ -7,6 +7,7 @@ pub const CHUNK_SIZE: i32 = 16;
 pub const SUB_CHUNK_VOLUME: usize = 16 * 16 * 16;
 pub const MAX_WORLD_NAME_BYTES: usize = 64;
 pub const DEFAULT_MAX_LOADED_CHUNKS: usize = 4096;
+pub const MAX_BLOCK_PALETTE_ENTRIES: usize = SUB_CHUNK_VOLUME;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct BlockStateId(pub u32);
@@ -141,21 +142,177 @@ pub enum WorldError {
     InvalidLocalCoordinates,
     #[error("sub-chunk Y coordinate {0} cannot be represented")]
     SubChunkCoordinateOutOfRange(i32),
+    #[error("block index {0} is outside the sub-chunk")]
+    BlockIndexOutOfRange(usize),
+    #[error("block palette reached its maximum of {MAX_BLOCK_PALETTE_ENTRIES} entries")]
+    PaletteLimitExceeded,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlockStorage {
+    palette: Vec<BlockStateId>,
+    palette_lookup: HashMap<BlockStateId, u16>,
+    bits_per_block: u8,
+    words: Vec<u64>,
+    non_air_blocks: usize,
+}
+
+impl Default for BlockStorage {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl BlockStorage {
+    pub fn new() -> Self {
+        let mut palette_lookup = HashMap::new();
+        palette_lookup.insert(BlockStateId::AIR, 0);
+        Self {
+            palette: vec![BlockStateId::AIR],
+            palette_lookup,
+            bits_per_block: 1,
+            words: vec![0; packed_word_count(1)],
+            non_air_blocks: 0,
+        }
+    }
+
+    pub fn palette(&self) -> &[BlockStateId] {
+        &self.palette
+    }
+
+    pub const fn bits_per_block(&self) -> u8 {
+        self.bits_per_block
+    }
+
+    pub fn packed_words(&self) -> &[u64] {
+        &self.words
+    }
+
+    pub const fn non_air_blocks(&self) -> usize {
+        self.non_air_blocks
+    }
+
+    pub fn get_block(&self, index: usize) -> Result<BlockStateId, WorldError> {
+        if index >= SUB_CHUNK_VOLUME {
+            return Err(WorldError::BlockIndexOutOfRange(index));
+        }
+        let palette_index = read_packed(&self.words, self.bits_per_block, index) as usize;
+        Ok(self.palette[palette_index])
+    }
+
+    pub fn set_block(
+        &mut self,
+        index: usize,
+        state: BlockStateId,
+    ) -> Result<bool, WorldError> {
+        if index >= SUB_CHUNK_VOLUME {
+            return Err(WorldError::BlockIndexOutOfRange(index));
+        }
+
+        let previous_palette_index =
+            read_packed(&self.words, self.bits_per_block, index) as usize;
+        let previous = self.palette[previous_palette_index];
+        if previous == state {
+            return Ok(false);
+        }
+
+        let palette_index = match self.palette_lookup.get(&state) {
+            Some(index) => *index,
+            None => {
+                if self.palette.len() >= MAX_BLOCK_PALETTE_ENTRIES {
+                    return Err(WorldError::PaletteLimitExceeded);
+                }
+                let index = self.palette.len() as u16;
+                self.palette.push(state);
+                self.palette_lookup.insert(state, index);
+                let required_bits = bits_for_palette(self.palette.len());
+                if required_bits > self.bits_per_block {
+                    self.repack(required_bits);
+                }
+                index
+            }
+        };
+
+        if previous == BlockStateId::AIR && state != BlockStateId::AIR {
+            self.non_air_blocks += 1;
+        } else if previous != BlockStateId::AIR && state == BlockStateId::AIR {
+            self.non_air_blocks -= 1;
+        }
+        write_packed(
+            &mut self.words,
+            self.bits_per_block,
+            index,
+            u64::from(palette_index),
+        );
+        Ok(true)
+    }
+
+    fn repack(&mut self, new_bits: u8) {
+        let old_words = std::mem::take(&mut self.words);
+        let old_bits = self.bits_per_block;
+        let mut words = vec![0; packed_word_count(new_bits)];
+        for index in 0..SUB_CHUNK_VOLUME {
+            let palette_index = read_packed(&old_words, old_bits, index);
+            write_packed(&mut words, new_bits, index, palette_index);
+        }
+        self.words = words;
+        self.bits_per_block = new_bits;
+    }
+}
+
+fn bits_for_palette(palette_len: usize) -> u8 {
+    if palette_len <= 1 {
+        return 1;
+    }
+    (usize::BITS - (palette_len - 1).leading_zeros()) as u8
+}
+
+fn packed_word_count(bits_per_block: u8) -> usize {
+    (SUB_CHUNK_VOLUME * usize::from(bits_per_block)).div_ceil(64)
+}
+
+fn read_packed(words: &[u64], bits_per_block: u8, index: usize) -> u64 {
+    let bits = usize::from(bits_per_block);
+    let bit_index = index * bits;
+    let word_index = bit_index / 64;
+    let bit_offset = bit_index % 64;
+    let mask = (1u64 << bits) - 1;
+    let mut value = words[word_index] >> bit_offset;
+    if bit_offset + bits > 64 {
+        value |= words[word_index + 1] << (64 - bit_offset);
+    }
+    value & mask
+}
+
+fn write_packed(words: &mut [u64], bits_per_block: u8, index: usize, value: u64) {
+    let bits = usize::from(bits_per_block);
+    let bit_index = index * bits;
+    let word_index = bit_index / 64;
+    let bit_offset = bit_index % 64;
+    let first_bits = bits.min(64 - bit_offset);
+    let first_mask = (1u64 << first_bits) - 1;
+    words[word_index] = (words[word_index] & !(first_mask << bit_offset))
+        | ((value & first_mask) << bit_offset);
+
+    if first_bits < bits {
+        let remaining_bits = bits - first_bits;
+        let remaining_mask = (1u64 << remaining_bits) - 1;
+        words[word_index + 1] =
+            (words[word_index + 1] & !remaining_mask) | ((value >> first_bits) & remaining_mask);
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SubChunk {
     section_y: i8,
-    blocks: Box<[BlockStateId; SUB_CHUNK_VOLUME]>,
-    non_air_blocks: usize,
+    blocks: BlockStorage,
 }
 
 impl SubChunk {
     pub fn new(section_y: i8) -> Self {
         Self {
             section_y,
-            blocks: Box::new([BlockStateId::AIR; SUB_CHUNK_VOLUME]),
-            non_air_blocks: 0,
+            blocks: BlockStorage::new(),
         }
     }
 
@@ -164,7 +321,11 @@ impl SubChunk {
     }
 
     pub const fn non_air_blocks(&self) -> usize {
-        self.non_air_blocks
+        self.blocks.non_air_blocks()
+    }
+
+    pub fn block_storage(&self) -> &BlockStorage {
+        &self.blocks
     }
 
     fn index(local_x: u8, local_y: u8, local_z: u8) -> Result<usize, WorldError> {
@@ -180,7 +341,7 @@ impl SubChunk {
         local_y: u8,
         local_z: u8,
     ) -> Result<BlockStateId, WorldError> {
-        Ok(self.blocks[Self::index(local_x, local_y, local_z)?])
+        self.blocks.get_block(Self::index(local_x, local_y, local_z)?)
     }
 
     pub fn set_block(
@@ -190,19 +351,8 @@ impl SubChunk {
         local_z: u8,
         state: BlockStateId,
     ) -> Result<bool, WorldError> {
-        let index = Self::index(local_x, local_y, local_z)?;
-        let previous = self.blocks[index];
-        if previous == state {
-            return Ok(false);
-        }
-
-        if previous == BlockStateId::AIR && state != BlockStateId::AIR {
-            self.non_air_blocks += 1;
-        } else if previous != BlockStateId::AIR && state == BlockStateId::AIR {
-            self.non_air_blocks -= 1;
-        }
-        self.blocks[index] = state;
-        Ok(true)
+        self.blocks
+            .set_block(Self::index(local_x, local_y, local_z)?, state)
     }
 }
 
@@ -379,6 +529,40 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn block_palette_repacking_preserves_entries_across_word_boundaries() {
+        let mut storage = BlockStorage::new();
+        assert!(storage.set_block(63, BlockStateId(1)).unwrap());
+        assert_eq!(storage.bits_per_block(), 1);
+        assert!(storage.set_block(64, BlockStateId(2)).unwrap());
+        assert_eq!(storage.bits_per_block(), 2);
+        assert_eq!(storage.palette().len(), 3);
+        assert_eq!(storage.get_block(63).unwrap(), BlockStateId(1));
+        assert_eq!(storage.get_block(64).unwrap(), BlockStateId(2));
+        assert_eq!(storage.get_block(65).unwrap(), BlockStateId::AIR);
+        assert_eq!(storage.non_air_blocks(), 2);
+    }
+
+    #[test]
+    fn block_palette_rejects_out_of_range_indices_and_caps_unique_states() {
+        let mut storage = BlockStorage::new();
+        assert_eq!(
+            storage.get_block(SUB_CHUNK_VOLUME),
+            Err(WorldError::BlockIndexOutOfRange(SUB_CHUNK_VOLUME))
+        );
+
+        for index in 0..SUB_CHUNK_VOLUME {
+            storage
+                .set_block(index, BlockStateId(index as u32 + 1))
+                .unwrap();
+        }
+        assert_eq!(storage.palette().len(), MAX_BLOCK_PALETTE_ENTRIES);
+        assert!(matches!(
+            storage.set_block(0, BlockStateId(u32::MAX)),
+            Err(WorldError::PaletteLimitExceeded)
+        ));
+    }
 
     #[test]
     fn maps_negative_block_coordinates_to_the_correct_chunk_and_local_position() {
