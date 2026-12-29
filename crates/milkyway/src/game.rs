@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use milkyway_protocol::bedrock::LevelChunkPacket;
 use milkyway_entity::{
     Entity, EntityError, EntityId, EntityKind, EntityRegistry, EntityRuntimeId, Transform, Vec3,
 };
@@ -28,6 +29,8 @@ pub enum GameWorldError {
     PlayerNotSpawned(String),
     #[error("player XUID must not be empty")]
     InvalidPlayerIdentity,
+    #[error(transparent)]
+    ChunkSerialization(#[from] milkyway_world::ChunkSerializationError),
 }
 
 #[derive(Debug)]
@@ -137,6 +140,44 @@ impl GameWorld {
 
     pub async fn entity_count(&self) -> usize {
         self.entities.read().await.len()
+    }
+
+    pub async fn spawn_chunk_packet(&self) -> Result<LevelChunkPacket, GameWorldError> {
+        let position = self.ensure_spawn_chunk().await?;
+        let chunk = self
+            .world
+            .get_chunk(position)
+            .await
+            .ok_or(WorldError::ChunkAlreadyLoaded(position))?;
+        let chunk = chunk.read().await;
+        let dimension = self.world.settings().dimension;
+        let min_section_y = i8::try_from(dimension.min_y().div_euclid(16))
+            .map_err(|_| WorldError::SubChunkCoordinateOutOfRange(dimension.min_y()))?;
+        let max_section_y = i8::try_from(dimension.max_y_exclusive().div_euclid(16))
+            .map_err(|_| WorldError::SubChunkCoordinateOutOfRange(dimension.max_y_exclusive()))?;
+        let encoded = chunk.encode_network_payload(
+            min_section_y,
+            max_section_y,
+            0,
+            |state| match state {
+                BlockStateId::AIR => Some(0),
+                BlockStateId(1) => Some(1),
+                _ => None,
+            },
+        )?;
+        Ok(LevelChunkPacket {
+            chunk_x: position.x,
+            chunk_z: position.z,
+            dimension: match dimension {
+                milkyway_world::Dimension::Overworld => 0,
+                milkyway_world::Dimension::Nether => 1,
+                milkyway_world::Dimension::End => 2,
+            },
+            sub_chunk_count: encoded.sub_chunk_count,
+            serialized_chunk_data: encoded.data,
+            client_biome_update: true,
+            ..LevelChunkPacket::default()
+        })
     }
 
     pub async fn ensure_spawn_chunk(&self) -> Result<ChunkPos, GameWorldError> {
