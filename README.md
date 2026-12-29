@@ -50,10 +50,18 @@ cargo run --release -p milkyway
 
 Options:
 
-- `--bind <IP:PORT>`: signaling bind address (default: `0.0.0.0:19132`)
+- `--bind <IP:PORT>`: HTTP signaling bind address (default: `0.0.0.0:19132`)
+- `--udp-bind <IP:PORT>`: WebRTC UDP bind address (default: same IP and port as `--bind`)
+- `--public-ip <IP>`: public IP advertised in ICE candidates; repeatable for multiple addresses
 - `--identity <PATH>`: server identity PEM path (default: `data/nethernet/server_identity_key.pem`)
 - `--allow-unauthenticated`: disable transport identity verification for local testing only
 - `--help`: print usage
+
+The default configuration uses TCP port `19132` for HTTP signaling and UDP port `19132` for WebRTC. Open or forward both protocols. For a host behind a 1:1 NAT with a stable public IP, pass `--public-ip` and keep the forwarded UDP port equal to the configured UDP bind port:
+
+```sh
+cargo run --release -p milkyway -- --public-ip <PUBLIC_IP>
+```
 
 For local transport testing:
 

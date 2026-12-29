@@ -69,7 +69,7 @@ Implementation order:
 10. [x] Delegate bounded per-connection queues, byte budgets, and message-size limits to the selected transport; expose its resource configuration.
 11. [x] Add transport-level integration tests for reliable/unreliable delivery, fragmentation, admission limits, authentication rejection, shutdown, and oversized unreliable payload rejection; add structured admission diagnostics.
 12. [x] Advertise MilkyWay's actual latest supported Bedrock protocol and world metadata through the NetherNet `/v1/join` endpoint instead of the transport library's placeholder defaults.
-12. - [x] Bind WebRTC UDP to a predictable port by default and expose explicit UDP bind and public ICE IP options for NAT deployments.
+13. [x] Bind WebRTC UDP to a predictable port by default and expose explicit UDP bind and public ICE IP options for NAT deployments.
 
 **Acceptance criteria**
 - Two local test peers can establish a WebRTC connection through the implemented signaling path.
