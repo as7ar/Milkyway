@@ -10,6 +10,7 @@ The server engine and protocol implementation are written in Rust. The public ex
 
 - `crates/`: Rust workspace
   - `milkyway`: server engine and lifecycle
+  - `milkyway-network`: NetherNet transport adapter
   - `milkyway-ffi`: C ABI used by the JVM API
   - `milkyway-protocol`: Bedrock packet types and wire codecs
   - `milkyway-world`: world model
@@ -36,9 +37,26 @@ Applications using the Kotlin API must enable native access when starting the JV
 java --enable-native-access=ALL-UNNAMED ...
 ```
 
-## Networking
+## Networking and protocol status
 
-Modern Bedrock clients use NetherNet, a WebRTC-based transport. The protocol crate now includes the two NetherNet data-channel labels and message framing, including reliable-channel fragmentation and reassembly. HTTP signaling, WebRTC peer connections, identity assertions, authentication, player sessions, compression negotiation, chunks, and gameplay are not implemented yet.
+Modern Bedrock clients use NetherNet, a WebRTC-based transport. milkyway-network wraps the pinned MCBRS-NetherNet implementation and provides HTTP signaling, peer connections, bounded connection queues, connection caps, and shutdown handling. Client identity verification is fail-closed. Production mode loads the official Mojang OpenID metadata and RSA JWKS, verifies RS256 GameServerTokens, and refreshes signing keys in the background.
+
+milkyway-protocol currently has wire-codec coverage for Bedrock 1.26.60 (protocol 2225) and 1.26.70 (protocol 2259). It includes versioned network settings, bounded batch compression, login token framing, handshake and disconnect packet codecs. The async server runtime accepts concurrent sessions, negotiates NetworkSettings, and parses Login. NetherNet signaling identity is verified in production mode; Login-token binding, client-data JWT validation, and the Bedrock handshake remain in M4. The Kotlin API starts and stops this runtime through FassionFruit-generated FFM bindings.
+
+For local transport testing only:
+
+```kotlin
+MilkyWay.start(
+    ServerConfig(
+        allowUnauthenticated = true,
+        bindAddress = "127.0.0.1:19132"
+    )
+)
+```
+
+allowUnauthenticated bypasses transport identity verification; it does not enable player login. Login is still rejected until M4. Never enable this on a public interface. The default server identity key is stored at data/nethernet/server_identity_key.pem and can be relocated with ServerConfig.identityPath.
+
+This is protocol codec and pre-auth runtime coverage, not a claim that a retail client can complete login yet. See docs/protocol-support.md and ROADMAP.md.
 
 ## References
 

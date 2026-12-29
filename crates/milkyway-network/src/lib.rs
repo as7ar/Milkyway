@@ -7,6 +7,8 @@ use std::sync::Arc;
 use tokio::sync::{mpsc, watch, OwnedSemaphorePermit, Semaphore};
 use tokio::task::JoinHandle;
 
+pub use mcbrs_nethernet::identity::jose::Jwt;
+
 pub use mcbrs_nethernet::{
     Authorizer, Channel, ClientAuth, ClientIdentity, IceServer, JoinRequest, JwkSetVerifier,
     Message, NetherNetConfig, ServerInfo, TokenVerifier,
@@ -49,6 +51,18 @@ pub struct NetworkConfig {
 }
 
 impl NetworkConfig {
+    /// Creates a network configuration using the default server metadata.
+    pub fn with_defaults(
+        signaling_addr: SocketAddr,
+        identity_path: PathBuf,
+        allow_unauthenticated: bool,
+    ) -> Self {
+        let mut config = Self::new(signaling_addr, ServerInfo::default());
+        config.identity_path = identity_path;
+        config.allow_unauthenticated = allow_unauthenticated;
+        config
+    }
+
     /// Creates a network configuration with default transport settings.
     pub fn new(signaling_addr: SocketAddr, server_info: ServerInfo) -> Self {
         Self {

@@ -88,7 +88,139 @@ impl TryFrom<u8> for SctpRecoveryProfile {
     }
 }
 
+
 pub const MAX_LOGIN_TOKENS_SIZE: usize = DEFAULT_MAX_STRING_SIZE * 2 + 8;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum LoginAuthenticationType {
+    Full = 0,
+    Guest = 1,
+    SelfSigned = 2,
+}
+
+impl TryFrom<u64> for LoginAuthenticationType {
+    type Error = CodecError;
+
+    fn try_from(value: u64) -> Result<Self> {
+        match value {
+            0 => Ok(Self::Full),
+            1 => Ok(Self::Guest),
+            2 => Ok(Self::SelfSigned),
+            value => Err(CodecError::UnsupportedEnumValue {
+                type_name: "LoginAuthenticationType",
+                value,
+            }),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoginIdentityEnvelope {
+    pub authentication_type: LoginAuthenticationType,
+    pub token: String,
+    pub certificate_chain: Vec<String>,
+}
+
+impl LoginIdentityEnvelope {
+    pub fn parse(input: &str) -> Result<Self> {
+        let value: serde_json::Value =
+            serde_json::from_str(input).map_err(|_| CodecError::InvalidJson)?;
+        validate_json_depth(&value, 0)?;
+
+        let object = value
+            .as_object()
+            .ok_or(CodecError::InvalidLoginEnvelope("root must be an object"))?;
+
+        let legacy_chain = object.get("chain");
+        let authentication_type = match object.get("AuthenticationType").and_then(serde_json::Value::as_u64) {
+            Some(value) => LoginAuthenticationType::try_from(value)?,
+            None if legacy_chain.is_some() => LoginAuthenticationType::Full,
+            None => return Err(CodecError::InvalidLoginEnvelope("missing AuthenticationType")),
+        };
+
+        let token = match object.get("Token") {
+            Some(serde_json::Value::String(token)) => token.clone(),
+            Some(_) => return Err(CodecError::InvalidLoginEnvelope("Token must be a string")),
+            None => String::new(),
+        };
+
+        let certificate_chain = if let Some(certificate) = object.get("Certificate") {
+            let certificate = certificate
+                .as_str()
+                .ok_or(CodecError::InvalidLoginEnvelope("Certificate must be a JSON string"))?;
+            let certificate: serde_json::Value =
+                serde_json::from_str(certificate).map_err(|_| CodecError::InvalidJson)?;
+            validate_json_depth(&certificate, 0)?;
+            parse_certificate_chain(&certificate)?
+        } else if let Some(chain) = legacy_chain {
+            parse_chain(chain)?
+        } else {
+            Vec::new()
+        };
+
+        if token.is_empty() && certificate_chain.is_empty() {
+            return Err(CodecError::InvalidLoginEnvelope("missing Token and certificate chain"));
+        }
+        if authentication_type == LoginAuthenticationType::SelfSigned && token.is_empty() {
+            return Err(CodecError::InvalidLoginEnvelope("SelfSigned authentication requires Token"));
+        }
+
+        Ok(Self { authentication_type, token, certificate_chain })
+    }
+}
+
+fn parse_certificate_chain(certificate: &serde_json::Value) -> Result<Vec<String>> {
+    let chain = certificate
+        .get("chain")
+        .ok_or(CodecError::InvalidLoginEnvelope("Certificate is missing chain"))?;
+    parse_chain(chain)
+}
+
+fn parse_chain(value: &serde_json::Value) -> Result<Vec<String>> {
+    let chain = value
+        .as_array()
+        .ok_or(CodecError::InvalidLoginEnvelope("chain must be an array"))?;
+    if chain.len() > 3 {
+        return Err(CodecError::InvalidLoginEnvelope("certificate chain exceeds three tokens"));
+    }
+    chain
+        .iter()
+        .map(|token| {
+            token
+                .as_str()
+                .filter(|token| !token.is_empty())
+                .map(str::to_owned)
+                .ok_or(CodecError::InvalidLoginEnvelope("chain entries must be non-empty strings"))
+        })
+        .collect()
+}
+
+fn validate_json_depth(value: &serde_json::Value, depth: usize) -> Result<()> {
+    match value {
+        serde_json::Value::Array(items) => {
+            let next = depth + 1;
+            if next > 64 {
+                return Err(CodecError::InvalidLoginEnvelope("JSON nesting exceeds 64 levels"));
+            }
+            for item in items {
+                validate_json_depth(item, next)?;
+            }
+        }
+        serde_json::Value::Object(object) => {
+            let next = depth + 1;
+            if next > 64 {
+                return Err(CodecError::InvalidLoginEnvelope("JSON nesting exceeds 64 levels"));
+            }
+            for item in object.values() {
+                validate_json_depth(item, next)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoginTokens {
@@ -97,6 +229,10 @@ pub struct LoginTokens {
 }
 
 impl LoginTokens {
+    pub fn parse_identity_envelope(&self) -> Result<LoginIdentityEnvelope> {
+        LoginIdentityEnvelope::parse(&self.identity)
+    }
+
     fn encode(&self) -> Result<Vec<u8>> {
         let mut writer = Writer::new(MAX_LOGIN_TOKENS_SIZE);
         write_little_string(&mut writer, &self.identity)?;
@@ -177,6 +313,113 @@ fn read_little_string(reader: &mut Reader<'_>) -> Result<String> {
     String::from_utf8(bytes.to_vec()).map_err(|_| CodecError::InvalidUtf8)
 }
 
+
+pub const MAX_HANDSHAKE_TOKEN_SIZE: usize = 16 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerToClientHandshakePacket {
+    pub token: String,
+}
+
+impl BedrockPacketCodec for ServerToClientHandshakePacket {
+    const ID: u32 = super::packet::SERVER_TO_CLIENT_HANDSHAKE_PACKET_ID;
+
+    fn encode_payload(&self, version: ProtocolVersion, writer: &mut Writer) -> Result<()> {
+        ensure_supported_version(version)?;
+        if self.token.len() > MAX_HANDSHAKE_TOKEN_SIZE {
+            return Err(CodecError::LengthLimitExceeded {
+                length: self.token.len(),
+                limit: MAX_HANDSHAKE_TOKEN_SIZE,
+            });
+        }
+        let length = u32::try_from(self.token.len()).map_err(|_| CodecError::LengthOverflow)?;
+        writer.write_var_u32(length)?;
+        writer.write_slice(self.token.as_bytes())
+    }
+
+    fn decode_payload(version: ProtocolVersion, reader: &mut Reader<'_>) -> Result<Self> {
+        ensure_supported_version(version)?;
+        let length = usize::try_from(reader.read_var_u32()?).map_err(|_| CodecError::LengthOverflow)?;
+        if length > MAX_HANDSHAKE_TOKEN_SIZE {
+            return Err(CodecError::LengthLimitExceeded {
+                length,
+                limit: MAX_HANDSHAKE_TOKEN_SIZE,
+            });
+        }
+        let token = String::from_utf8(reader.read_slice(length)?.to_vec())
+            .map_err(|_| CodecError::InvalidUtf8)?;
+        ensure_consumed(reader)?;
+        Ok(Self { token })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ClientToServerHandshakePacket;
+
+impl BedrockPacketCodec for ClientToServerHandshakePacket {
+    const ID: u32 = super::packet::CLIENT_TO_SERVER_HANDSHAKE_PACKET_ID;
+
+    fn encode_payload(&self, version: ProtocolVersion, _writer: &mut Writer) -> Result<()> {
+        ensure_supported_version(version)
+    }
+
+    fn decode_payload(version: ProtocolVersion, reader: &mut Reader<'_>) -> Result<Self> {
+        ensure_supported_version(version)?;
+        ensure_consumed(reader)?;
+        Ok(Self)
+    }
+}
+
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DisconnectMessages {
+    pub message: String,
+    pub filtered_message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DisconnectPacket {
+    pub reason: i32,
+    pub hide_disconnect_reason: bool,
+    pub messages: Option<DisconnectMessages>,
+}
+
+impl BedrockPacketCodec for DisconnectPacket {
+    const ID: u32 = super::packet::DISCONNECT_PACKET_ID;
+
+    fn encode_payload(&self, version: ProtocolVersion, writer: &mut Writer) -> Result<()> {
+        ensure_supported_version(version)?;
+        if self.hide_disconnect_reason != self.messages.is_none() {
+            return Err(CodecError::InvalidPacketFields(
+                "disconnect messages must be omitted only when hide_disconnect_reason is true",
+            ));
+        }
+        writer.write_var_i32(self.reason)?;
+        writer.write_bool(self.hide_disconnect_reason)?;
+        if let Some(messages) = &self.messages {
+            writer.write_string(&messages.message)?;
+            writer.write_string(&messages.filtered_message)?;
+        }
+        Ok(())
+    }
+
+    fn decode_payload(version: ProtocolVersion, reader: &mut Reader<'_>) -> Result<Self> {
+        ensure_supported_version(version)?;
+        let reason = reader.read_var_i32()?;
+        let hide_disconnect_reason = reader.read_bool()?;
+        let messages = if hide_disconnect_reason {
+            None
+        } else {
+            Some(DisconnectMessages {
+                message: reader.read_string()?,
+                filtered_message: reader.read_string()?,
+            })
+        };
+        ensure_consumed(reader)?;
+        Ok(Self { reason, hide_disconnect_reason, messages })
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PlayStatusPacket {
     pub status: PlayStatus,
@@ -253,9 +496,7 @@ impl BedrockPacketCodec for NetworkSettingsPacket {
     }
 
     fn decode_payload(version: ProtocolVersion, reader: &mut Reader<'_>) -> Result<Self> {
-        if ProtocolVersion::from_number(version.number()).is_none() {
-            return Err(CodecError::UnsupportedProtocolVersion(version.number()));
-        }
+        ensure_supported_version(version)?;
         let compression_threshold = reader.read_u16_le()?;
         let compression_algorithm = PacketCompressionAlgorithm::try_from(reader.read_u16_le()?)?;
         let client_throttle_enabled = reader.read_bool()?;
@@ -509,4 +750,189 @@ mod tests {
             Err(CodecError::TrailingBytes(1))
         );
     }
+
+    #[test]
+    fn parses_modern_full_authentication_envelope() {
+        let identity = serde_json::json!({
+            "AuthenticationType": 0,
+            "Token": "multiplayer.jwt",
+            "Certificate": "{\"chain\":[]}"
+        }).to_string();
+        let envelope = LoginIdentityEnvelope::parse(&identity).unwrap();
+        assert_eq!(envelope.authentication_type, LoginAuthenticationType::Full);
+        assert_eq!(envelope.token, "multiplayer.jwt");
+        assert!(envelope.certificate_chain.is_empty());
+    }
+
+    #[test]
+    fn parses_self_signed_and_legacy_chain_envelopes() {
+        let offline = serde_json::json!({
+            "AuthenticationType": 2,
+            "Token": "self-signed.jwt",
+            "Certificate": "{\"chain\":[]}"
+        }).to_string();
+        let parsed = LoginIdentityEnvelope::parse(&offline).unwrap();
+        assert_eq!(parsed.authentication_type, LoginAuthenticationType::SelfSigned);
+        assert_eq!(parsed.token, "self-signed.jwt");
+
+        let legacy = r#"{"chain":["one","two","three"]}"#;
+        let parsed = LoginIdentityEnvelope::parse(legacy).unwrap();
+        assert_eq!(parsed.authentication_type, LoginAuthenticationType::Full);
+        assert_eq!(parsed.certificate_chain, ["one", "two", "three"]);
+    }
+
+    #[test]
+    fn preserves_guest_type_for_auth_policy_to_reject() {
+        let guest = r#"{"AuthenticationType":1,"Token":"guest.jwt"}"#;
+        let parsed = LoginIdentityEnvelope::parse(guest).unwrap();
+        assert_eq!(parsed.authentication_type, LoginAuthenticationType::Guest);
+    }
+
+    #[test]
+    fn rejects_invalid_auth_envelopes_and_excessive_json_depth() {
+        assert_eq!(
+            LoginIdentityEnvelope::parse("{"),
+            Err(CodecError::InvalidJson)
+        );
+        assert!(matches!(
+            LoginIdentityEnvelope::parse(r#"{"AuthenticationType":3,"Token":"x"}"#),
+            Err(CodecError::UnsupportedEnumValue { type_name: "LoginAuthenticationType", .. })
+        ));
+        assert!(matches!(
+            LoginIdentityEnvelope::parse(r#"{"AuthenticationType":0,"Token":"x","Certificate":"{}"}"#),
+            Err(CodecError::InvalidLoginEnvelope(_))
+        ));
+
+        let mut nested = "null".to_owned();
+        for _ in 0..65 {
+            nested = format!("[{nested}]");
+        }
+        let nested: serde_json::Value = serde_json::from_str(&nested).unwrap();
+        let certificate = serde_json::json!({"chain": [], "nested": nested}).to_string();
+        let identity = serde_json::json!({
+            "AuthenticationType": 0,
+            "Token": "x",
+            "Certificate": certificate
+        }).to_string();
+        assert!(matches!(
+            LoginIdentityEnvelope::parse(&identity),
+            Err(CodecError::InvalidLoginEnvelope("JSON nesting exceeds 64 levels"))
+        ));
+    }
+
+
+    #[test]
+    fn server_to_client_handshake_uses_bounded_web_token_string() {
+        let packet = ServerToClientHandshakePacket {
+            token: "header.payload.signature".to_owned(),
+        };
+        let mut writer = Writer::default();
+        packet.encode_payload(ProtocolVersion::V1_26_60, &mut writer).unwrap();
+        assert_eq!(writer.as_slice()[0], packet.token.len() as u8);
+        assert_eq!(&writer.as_slice()[1..], packet.token.as_bytes());
+
+        let mut reader = Reader::new(writer.as_slice());
+        assert_eq!(
+            ServerToClientHandshakePacket::decode_payload(ProtocolVersion::V1_26_60, &mut reader).unwrap(),
+            packet
+        );
+    }
+
+    #[test]
+    fn server_to_client_handshake_rejects_oversized_and_invalid_tokens() {
+        let packet = ServerToClientHandshakePacket {
+            token: "x".repeat(MAX_HANDSHAKE_TOKEN_SIZE + 1),
+        };
+        let mut writer = Writer::default();
+        assert!(matches!(
+            packet.encode_payload(ProtocolVersion::V1_26_60, &mut writer),
+            Err(CodecError::LengthLimitExceeded { .. })
+        ));
+        assert!(writer.is_empty());
+
+        let mut reader = Reader::new(&[1, 0xff]);
+        assert_eq!(
+            ServerToClientHandshakePacket::decode_payload(ProtocolVersion::V1_26_60, &mut reader),
+            Err(CodecError::InvalidUtf8)
+        );
+    }
+
+    #[test]
+    fn client_to_server_handshake_has_no_payload() {
+        let packet = ClientToServerHandshakePacket;
+        let mut writer = Writer::default();
+        packet.encode_payload(ProtocolVersion::V1_26_70, &mut writer).unwrap();
+        assert!(writer.is_empty());
+
+        let mut reader = Reader::new(&[]);
+        assert_eq!(
+            ClientToServerHandshakePacket::decode_payload(ProtocolVersion::V1_26_70, &mut reader).unwrap(),
+            packet
+        );
+        let mut reader = Reader::new(&[0]);
+        assert_eq!(
+            ClientToServerHandshakePacket::decode_payload(ProtocolVersion::V1_26_70, &mut reader),
+            Err(CodecError::TrailingBytes(1))
+        );
+    }
+
+
+    #[test]
+    fn disconnect_packet_encodes_reason_and_conditional_messages() {
+        let packet = DisconnectPacket {
+            reason: 46,
+            hide_disconnect_reason: false,
+            messages: Some(DisconnectMessages {
+                message: "bad".to_owned(),
+                filtered_message: String::new(),
+            }),
+        };
+        let mut writer = Writer::default();
+        packet.encode_payload(ProtocolVersion::V1_26_60, &mut writer).unwrap();
+        assert_eq!(writer.as_slice(), &[0x5c, 0, 3, b'b', b'a', b'd', 0]);
+
+        let mut reader = Reader::new(writer.as_slice());
+        assert_eq!(
+            DisconnectPacket::decode_payload(ProtocolVersion::V1_26_60, &mut reader).unwrap(),
+            packet
+        );
+
+        let hidden = DisconnectPacket {
+            reason: 0,
+            hide_disconnect_reason: true,
+            messages: None,
+        };
+        let mut writer = Writer::default();
+        hidden.encode_payload(ProtocolVersion::V1_26_70, &mut writer).unwrap();
+        assert_eq!(writer.as_slice(), &[0, 1]);
+    }
+
+    #[test]
+    fn disconnect_packet_rejects_inconsistent_conditional_fields() {
+        let packet = DisconnectPacket {
+            reason: 46,
+            hide_disconnect_reason: false,
+            messages: None,
+        };
+        let mut writer = Writer::default();
+        assert!(matches!(
+            packet.encode_payload(ProtocolVersion::V1_26_60, &mut writer),
+            Err(CodecError::InvalidPacketFields(_))
+        ));
+        assert!(writer.is_empty());
+
+        let packet = DisconnectPacket {
+            reason: 46,
+            hide_disconnect_reason: true,
+            messages: Some(DisconnectMessages {
+                message: "hidden".to_owned(),
+                filtered_message: String::new(),
+            }),
+        };
+        assert!(matches!(
+            packet.encode_payload(ProtocolVersion::V1_26_60, &mut writer),
+            Err(CodecError::InvalidPacketFields(_))
+        ));
+    }
+
 }

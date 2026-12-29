@@ -1325,11 +1325,37 @@ dependencies = [
 name = "milkyway"
 version = "0.1.0"
 dependencies = [
+ "mcbrs-nethernet",
  "milkyway-api",
+ "milkyway-auth",
  "milkyway-entity",
+ "milkyway-network",
  "milkyway-protocol",
  "milkyway-scheduler",
  "milkyway-world",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "milkyway-auth"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "futures-util",
+ "mcbrs-nethernet",
+ "milkyway-network",
+ "p384",
+ "reqwest",
+ "ring",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -1339,12 +1365,16 @@ version = "0.1.0"
 [[package]]
 name = "milkyway-entity"
 version = "0.1.0"
-
+dependencies = [
+ "thiserror",
+]
 [[package]]
 name = "milkyway-ffi"
 version = "0.1.0"
 dependencies = [
  "milkyway",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]
@@ -1363,17 +1393,22 @@ name = "milkyway-protocol"
 version = "0.1.0"
 dependencies = [
  "flate2",
- "snap",
+ "snap", "serde_json",
 ]
 
 [[package]]
 name = "milkyway-scheduler"
 version = "0.1.0"
-
+dependencies = [
+ "thiserror",
+]
 [[package]]
 name = "milkyway-world"
 version = "0.1.0"
-
+dependencies = [
+ "thiserror",
+ "tokio",
+]
 [[package]]
 name = "mime"
 version = "0.3.18"

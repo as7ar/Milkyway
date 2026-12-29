@@ -37,15 +37,15 @@ The initial in-house NetherNet framing prototype has been removed from the proto
 
 ### M0 — Project foundation
 
-**Status: In progress / foundational skeleton exists**
+**Status: Complete**
 
 - [x] Establish Rust workspace and crate boundaries.
 - [x] Establish Kotlin API Gradle module.
 - [x] Establish Rust C ABI and FFM auto-binding pipeline.
 - [x] Add initial server lifecycle API.
-- [ ] Define shared error and result conventions across engine, FFI, and Kotlin.
-- [ ] Define configuration loading and validation.
-- [ ] Add CI checks for formatting, linting, Rust tests, and Gradle build.
+- [x] Define shared error and result conventions across engine, FFI, and Kotlin; document the stable C ABI status codes.
+- [x] Define typed server configuration defaults and validate runtime timeouts, connection limits, and authentication mode before accepting traffic.
+- [x] Add CI checks for formatting, linting, Rust tests, and Gradle build.
 
 **Acceptance criteria**
 - A clean checkout builds with the documented toolchain.
@@ -82,7 +82,7 @@ Implementation order:
 
 ### M2 — Bedrock protocol foundation
 
-**Priority: Active / partial implementation exists**
+**Status: Complete (wire-codec foundation; runtime integration is M3 and authentication is M4)**
 
 Continue in milkyway-protocol.
 
@@ -94,9 +94,11 @@ Compression framing is disabled before negotiation. After `NetworkSettings`, eac
 - [x] Add packet trait and version-aware packet registry.
 - [x] Implement initial RequestNetworkSettings and versioned NetworkSettings packet encode/decode with strict bounds checking.
 - [x] Implement bounded compression framing and batch compression/decompression for negotiated raw DEFLATE, raw Snappy, and uncompressed batches.
-- [ ] Implement encryption primitives and packet encryption state required by the target login flow.
-- [ ] Add golden tests using captured or independently verified protocol fixtures.
-- [ ] Document supported Bedrock protocol versions.
+- [x] Add bounded Login/LoginTokens framing and parse the identity envelope with chain and JSON-depth limits.
+- [x] Add PlayStatus, ServerToClientHandshake, ClientToServerHandshake, and Disconnect packet codecs.
+- [x] Add golden byte fixtures based on versioned protocol schemas and independent raw-compression fixtures.
+- [x] Document supported Bedrock protocol versions and distinguish codec coverage from retail-client compatibility.
+- [ ] Generate the server handshake WebToken and verify the complete login sequence with a retail client; this is part of M4.
 
 **Acceptance criteria**
 - Codec round-trip tests pass for all supported primitive and packet types.
@@ -105,45 +107,57 @@ Compression framing is disabled before negotiation. After `NetworkSettings`, eac
 
 ### M3 — Server networking and connection lifecycle
 
-- [ ] Integrate milkyway-network into the server runtime.
-- [ ] Add listener/server configuration and graceful startup/shutdown.
-- [ ] Track connection states from transport establishment through login and disconnect.
-- [ ] Add connection limits, idle timeouts, and per-IP/per-session resource limits where appropriate.
-- [ ] Add structured connection events and useful operational logging.
-- [ ] Expose stable lifecycle hooks internally without coupling the transport to gameplay.
+**Status: Complete (pre-authentication transport and session runtime; authentication is M4)**
+
+- [x] Integrate milkyway-network into the async server runtime.
+- [x] Add listener configuration and FFI/Kotlin startup and shutdown controls.
+- [x] Track transport, NetworkSettings, Login-pending, and disconnect transitions per connection.
+- [x] Enforce connection caps, bounded incoming queues, login/idle deadlines, and per-session task ownership.
+- [x] Add structured connection lifecycle logging without exposing tokens.
+- [x] Stop accepts, close sessions, join tasks, and abort only after a bounded shutdown grace period.
 
 **Acceptance criteria**
 - The server accepts multiple concurrent transport connections.
 - Each connection has isolated state and bounded resources.
 - Shutdown closes listeners, sessions, tasks, and channels cleanly.
+- FFI and Kotlin lifecycle controls start and stop the same server runtime.
 
 ### M4 — Authentication and Bedrock login
 
-- [ ] Implement the target version's login packet sequence.
-- [ ] Parse and validate client identity data and JWT chains.
-- [ ] Implement the required authentication and encryption handshake.
-- [ ] Negotiate compression and resource-pack flow.
+**Priority: Blocked on retail-client validation and player-session integration**
+
+- [ ] Implement the target version's login state machine using the completed packet codecs.
+- [x] Verify the NetherNet GameServerToken against the official Mojang JWKS using RS256, strict issuer/audience/expiry checks, bounded HTTP responses, and periodic key refresh.
+- [x] Bind the verified signaling identity to the Login identity envelope, including canonical HTTPS issuer, matching client public key, Xbox user ID, and display name.
+- [x] Validate client-data JWT signatures with the verified client public key and enforce expiration/time claims.
+- [x] Generate the ServerToClientHandshake WebToken and validate the ClientToServerHandshake response in authenticated-login integration tests.
+- [ ] Confirm packet-encryption behavior for NetherNet with a retail client.
+- [x] Implement version-aware resource-pack packet codecs and bounded no-pack negotiation; actual pack delivery remains pending.
 - [ ] Create and destroy player sessions safely.
-- [ ] Handle invalid credentials, incompatible protocol versions, and interrupted logins.
+- [x] Handle invalid credentials, incompatible protocol versions, malformed initial packets, and timeouts with explicit disconnects; cancel pending sessions safely during shutdown.
 
 **Acceptance criteria**
 - A supported Bedrock client can complete authentication and reach the in-game state.
 - Invalid or incomplete login flows fail with an appropriate disconnect reason.
 - Sensitive tokens and identity data are never written to ordinary logs.
 
+
+
+The authenticated-login integration test exercises identity binding, client-data JWT signature/time validation, the handshake packet exchange, and empty resource-pack negotiation with generated test credentials. This is not a retail-client compatibility test; the handshake and encryption items remain open until verified with a supported Bedrock client.
+
 ### M5 — World and gameplay foundation
 
 Implement in milkyway-world and milkyway-entity, integrating through the engine rather than coupling these crates to the network implementation.
 
-- [ ] Define world, dimension, chunk, section, block-state, and palette models.
+- [x] Define validated world settings, dimensions, block/chunk coordinates, chunk columns, sub-chunks, and bounded paletted block-state storage.
 - [ ] Implement chunk serialization for the target Bedrock protocol.
-- [ ] Implement world storage and asynchronous chunk loading.
+- [x] Implement versioned, checksum-validated chunk persistence with atomic writes, bounded async reads, and world-integrated async load/save.
 - [ ] Implement deterministic basic terrain generation.
-- [ ] Define entity IDs, entity lifecycle, transforms, and attributes.
+- [x] Define entity IDs, bounded entity registry, lifecycle transitions, transforms, and validated attributes.
 - [ ] Implement player spawn, movement, and basic collision.
 - [ ] Implement block and entity interaction.
 - [ ] Add inventory and item foundations.
-- [ ] Add a minimal tick loop and deterministic scheduling.
+- [x] Add a bounded deterministic tick scheduler; integrating it into the engine tick loop remains pending.
 
 **Acceptance criteria**
 - A logged-in player can spawn into a generated world.
@@ -188,15 +202,15 @@ Implement the public API in modules/milkyway-api and the runtime/loader in a sep
 
 ## Immediate execution plan
 
-M1's NetherNet transport adapter is complete. M2 is active. Continue protocol correctness and the complete Bedrock login path; do not start gameplay systems or expand the public plugin API before a client can log in.
+M1 transport, M2 protocol codecs, and M3 pre-authentication runtime are complete. M4 is active. Do not expand gameplay or the public plugin API until a retail Bedrock client can complete authenticated login.
 
-1. [x] Correct NetherNet batch framing by removing the RakNet-only `0xFE` marker.
-2. [x] Implement bounded binary primitives and version-aware packet codecs for `RequestNetworkSettings` and `NetworkSettings`.
-3. [x] Implement negotiated batch compression using raw DEFLATE, raw Snappy, and uncompressed framing with strict input/output limits.
-4. [ ] Add verified packet fixtures for each supported protocol version and document the supported client matrix.
-5. [ ] Implement the encryption state and handshake packet sequence required by the target login flow.
-6. [ ] Implement Login packet parsing and validation, including the identity JWT chain.
-7. Defer runtime integration into `milkyway::Server` to M3, where connection-state ownership and coordinated shutdown will be implemented.
+1. [x] Implement a fail-closed Mojang GameServerToken verifier using the official JWKS and bounded key refresh.
+2. [x] Bind the verified NetherNet signaling identity to the Login identity envelope.
+3. [x] Verify the client-data JWT with the authenticated P-384 client public key and validate required claims.
+4. [x] Generate the ServerToClientHandshake WebToken and validate the ClientToServerHandshake transition in integration tests.
+5. [ ] Confirm packet-encryption behavior over NetherNet with a retail client; DTLS already protects the transport.
+6. [x] Send LoginSuccess only after every authentication and handshake check passes.
+7. [ ] Add retail-client login tests and keep all token material out of ordinary logs.
 
 ## Definition of done
 

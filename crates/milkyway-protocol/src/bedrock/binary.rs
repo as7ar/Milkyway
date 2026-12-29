@@ -17,6 +17,9 @@ pub enum CodecError {
     VersionFieldMismatch { field: &'static str, protocol: u32 },
     UnsupportedProtocolVersion(u32),
     TrailingBytes(usize),
+    InvalidPacketFields(&'static str),
+    InvalidJson,
+    InvalidLoginEnvelope(&'static str),
 }
 
 impl fmt::Display for CodecError {
@@ -34,6 +37,7 @@ impl fmt::Display for CodecError {
             Self::NonCanonicalVarInt => f.write_str("VarInt uses a non-canonical encoding"),
             Self::InvalidUtf8 => f.write_str("string contains invalid UTF-8"),
             Self::InvalidBoolean(value) => write!(f, "invalid boolean byte: {value}"),
+<<<<<<< HEAD
             Self::BufferLimitExceeded { attempted, limit } => {
                 write!(f, "encoded buffer size {attempted} exceeds limit {limit}")
             }
@@ -49,6 +53,16 @@ impl fmt::Display for CodecError {
             Self::TrailingBytes(length) => {
                 write!(f, "packet payload contains {length} trailing bytes")
             }
+=======
+            Self::BufferLimitExceeded { attempted, limit } => write!(f, "encoded buffer size {attempted} exceeds limit {limit}"),
+            Self::UnsupportedEnumValue { type_name, value } => write!(f, "unsupported {type_name} value: {value}"),
+            Self::VersionFieldMismatch { field, protocol } => write!(f, "field {field} is incompatible with protocol {protocol}"),
+            Self::UnsupportedProtocolVersion(protocol) => write!(f, "unsupported protocol version: {protocol}"),
+            Self::TrailingBytes(length) => write!(f, "packet payload contains {length} trailing bytes"),
+            Self::InvalidPacketFields(reason) => write!(f, "invalid packet fields: {reason}"),
+            Self::InvalidJson => f.write_str("login identity contains invalid JSON"),
+            Self::InvalidLoginEnvelope(reason) => write!(f, "invalid login identity envelope: {reason}"),
+>>>>>>> f366c05adb4bac7e52180fc365a910dfb86e86be
         }
     }
 }
@@ -116,6 +130,7 @@ impl<'a> Reader<'a> {
             value => Err(CodecError::InvalidBoolean(value)),
         }
     }
+<<<<<<< HEAD
     pub fn read_u16_be(&mut self) -> Result<u16> {
         Ok(u16::from_be_bytes(self.read_slice(2)?.try_into().unwrap()))
     }
@@ -161,6 +176,33 @@ impl<'a> Reader<'a> {
     pub fn read_uuid(&mut self) -> Result<[u8; 16]> {
         Ok(self.read_slice(16)?.try_into().unwrap())
     }
+=======
+    pub fn read_u16_be(&mut self) -> Result<u16> { Ok(u16::from_be_bytes(self.read_slice(2)?.try_into().unwrap())) }
+    pub fn read_i16_be(&mut self) -> Result<i16> { Ok(i16::from_be_bytes(self.read_slice(2)?.try_into().unwrap())) }
+    pub fn read_u32_be(&mut self) -> Result<u32> { Ok(u32::from_be_bytes(self.read_slice(4)?.try_into().unwrap())) }
+    pub fn read_i32_be(&mut self) -> Result<i32> { Ok(i32::from_be_bytes(self.read_slice(4)?.try_into().unwrap())) }
+    pub fn read_u64_be(&mut self) -> Result<u64> { Ok(u64::from_be_bytes(self.read_slice(8)?.try_into().unwrap())) }
+    pub fn read_i64_be(&mut self) -> Result<i64> { Ok(i64::from_be_bytes(self.read_slice(8)?.try_into().unwrap())) }
+    pub fn read_u16_le(&mut self) -> Result<u16> { Ok(u16::from_le_bytes(self.read_slice(2)?.try_into().unwrap())) }
+    pub fn read_i16_le(&mut self) -> Result<i16> { Ok(i16::from_le_bytes(self.read_slice(2)?.try_into().unwrap())) }
+    pub fn read_u32_le(&mut self) -> Result<u32> { Ok(u32::from_le_bytes(self.read_slice(4)?.try_into().unwrap())) }
+    pub fn read_i32_le(&mut self) -> Result<i32> { Ok(i32::from_le_bytes(self.read_slice(4)?.try_into().unwrap())) }
+    pub fn read_u64_le(&mut self) -> Result<u64> { Ok(u64::from_le_bytes(self.read_slice(8)?.try_into().unwrap())) }
+    pub fn read_i64_le(&mut self) -> Result<i64> { Ok(i64::from_le_bytes(self.read_slice(8)?.try_into().unwrap())) }
+    pub fn read_f32_le(&mut self) -> Result<f32> { Ok(f32::from_bits(self.read_u32_le()?)) }
+    pub fn read_f64_le(&mut self) -> Result<f64> { Ok(f64::from_bits(self.read_u64_le()?)) }
+    pub fn read_mce_uuid(&mut self) -> Result<[u8; 16]> {
+        let wire = self.read_slice(16)?;
+        let mut uuid = [0u8; 16];
+        for index in 0..8 {
+            uuid[index] = wire[7 - index];
+            uuid[index + 8] = wire[15 - index];
+        }
+        Ok(uuid)
+    }
+
+    pub fn read_uuid(&mut self) -> Result<[u8; 16]> { Ok(self.read_slice(16)?.try_into().unwrap()) }
+>>>>>>> f366c05adb4bac7e52180fc365a910dfb86e86be
 
     pub fn read_var_u32(&mut self) -> Result<u32> {
         let mut value = 0u32;
@@ -298,6 +340,7 @@ impl Writer {
         self.output.extend_from_slice(bytes);
         Ok(())
     }
+<<<<<<< HEAD
     pub fn write_u8(&mut self, value: u8) -> Result<()> {
         self.write_slice(&[value])
     }
@@ -352,6 +395,35 @@ impl Writer {
     pub fn write_uuid(&mut self, value: &[u8; 16]) -> Result<()> {
         self.write_slice(value)
     }
+=======
+    pub fn write_u8(&mut self, value: u8) -> Result<()> { self.write_slice(&[value]) }
+    pub fn write_i8(&mut self, value: i8) -> Result<()> { self.write_u8(value as u8) }
+    pub fn write_bool(&mut self, value: bool) -> Result<()> { self.write_u8(u8::from(value)) }
+    pub fn write_u16_be(&mut self, value: u16) -> Result<()> { self.write_slice(&value.to_be_bytes()) }
+    pub fn write_i16_be(&mut self, value: i16) -> Result<()> { self.write_slice(&value.to_be_bytes()) }
+    pub fn write_u32_be(&mut self, value: u32) -> Result<()> { self.write_slice(&value.to_be_bytes()) }
+    pub fn write_i32_be(&mut self, value: i32) -> Result<()> { self.write_slice(&value.to_be_bytes()) }
+    pub fn write_u64_be(&mut self, value: u64) -> Result<()> { self.write_slice(&value.to_be_bytes()) }
+    pub fn write_i64_be(&mut self, value: i64) -> Result<()> { self.write_slice(&value.to_be_bytes()) }
+    pub fn write_u16_le(&mut self, value: u16) -> Result<()> { self.write_slice(&value.to_le_bytes()) }
+    pub fn write_i16_le(&mut self, value: i16) -> Result<()> { self.write_slice(&value.to_le_bytes()) }
+    pub fn write_u32_le(&mut self, value: u32) -> Result<()> { self.write_slice(&value.to_le_bytes()) }
+    pub fn write_i32_le(&mut self, value: i32) -> Result<()> { self.write_slice(&value.to_le_bytes()) }
+    pub fn write_u64_le(&mut self, value: u64) -> Result<()> { self.write_slice(&value.to_le_bytes()) }
+    pub fn write_i64_le(&mut self, value: i64) -> Result<()> { self.write_slice(&value.to_le_bytes()) }
+    pub fn write_f32_le(&mut self, value: f32) -> Result<()> { self.write_u32_le(value.to_bits()) }
+    pub fn write_f64_le(&mut self, value: f64) -> Result<()> { self.write_u64_le(value.to_bits()) }
+    pub fn write_mce_uuid(&mut self, value: &[u8; 16]) -> Result<()> {
+        let mut wire = [0u8; 16];
+        for index in 0..8 {
+            wire[index] = value[7 - index];
+            wire[index + 8] = value[15 - index];
+        }
+        self.write_slice(&wire)
+    }
+
+    pub fn write_uuid(&mut self, value: &[u8; 16]) -> Result<()> { self.write_slice(value) }
+>>>>>>> f366c05adb4bac7e52180fc365a910dfb86e86be
 
     pub fn write_var_u32(&mut self, mut value: u32) -> Result<()> {
         let mut bytes = [0u8; 5];
