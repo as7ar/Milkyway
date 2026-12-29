@@ -270,19 +270,18 @@ impl GameWorld {
         }
 
         let _movement = self.movement_lock.lock().await;
-        let entity_id = *self
-            .players
-            .read()
-            .await
-            .get(xuid)
-            .ok_or_else(|| GameWorldError::PlayerNotSpawned(xuid.to_owned()))?;
-        let current = self
-            .entities
-            .read()
-            .await
-            .get(entity_id)
-            .ok_or_else(|| GameWorldError::PlayerNotSpawned(xuid.to_owned()))?
-            .transform();
+        let (entity_id, current) = {
+            let entities = self.entities.read().await;
+            let players = self.players.read().await;
+            let entity_id = *players
+                .get(xuid)
+                .ok_or_else(|| GameWorldError::PlayerNotSpawned(xuid.to_owned()))?;
+            let current = entities
+                .get(entity_id)
+                .ok_or_else(|| GameWorldError::PlayerNotSpawned(xuid.to_owned()))?
+                .transform();
+            (entity_id, current)
+        };
         let dx = requested.x - current.position.x;
         let dy = requested.y - current.position.y;
         let dz = requested.z - current.position.z;
@@ -336,19 +335,18 @@ impl GameWorld {
         }
 
         let _movement = self.movement_lock.lock().await;
-        let entity_id = *self
-            .players
-            .read()
-            .await
-            .get(xuid)
-            .ok_or_else(|| GameWorldError::PlayerNotSpawned(xuid.to_owned()))?;
-        let current = self
-            .entities
-            .read()
-            .await
-            .get(entity_id)
-            .ok_or_else(|| GameWorldError::PlayerNotSpawned(xuid.to_owned()))?
-            .transform();
+        let (entity_id, current) = {
+            let entities = self.entities.read().await;
+            let players = self.players.read().await;
+            let entity_id = *players
+                .get(xuid)
+                .ok_or_else(|| GameWorldError::PlayerNotSpawned(xuid.to_owned()))?;
+            let current = entities
+                .get(entity_id)
+                .ok_or_else(|| GameWorldError::PlayerNotSpawned(xuid.to_owned()))?
+                .transform();
+            (entity_id, current)
+        };
 
         let tick_delta = {
             let mut ticks = self.player_input_ticks.write().await;

@@ -38,7 +38,10 @@ impl CorrectPlayerMovePredictionPacket {
 impl BedrockPacketCodec for CorrectPlayerMovePredictionPacket {
     const ID: u32 = super::packet::CORRECT_PLAYER_MOVE_PREDICTION_PACKET_ID;
 
-    fn encode_payload(&self, _version: ProtocolVersion, writer: &mut Writer) -> Result<()> {
+    fn encode_payload(&self, version: ProtocolVersion, writer: &mut Writer) -> Result<()> {
+        if ProtocolVersion::from_number(version.number()).is_none() {
+            return Err(CodecError::UnsupportedProtocolVersion(version.number()));
+        }
         self.validate()?;
         writer.write_u8(0)?;
         for value in self.position {
