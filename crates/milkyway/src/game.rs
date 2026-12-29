@@ -26,6 +26,8 @@ pub enum GameWorldError {
     PlayerAlreadySpawned(String),
     #[error("player {0} does not have an entity in this world")]
     PlayerNotSpawned(String),
+    #[error("player XUID must not be empty")]
+    InvalidPlayerIdentity,
 }
 
 #[derive(Debug)]
@@ -70,7 +72,7 @@ impl GameWorld {
 
     pub async fn spawn_player(&self, xuid: &str) -> Result<EntityId, GameWorldError> {
         if xuid.is_empty() {
-            return Err(EntityError::InvalidLifecycleTransition.into());
+            return Err(GameWorldError::InvalidPlayerIdentity);
         }
         if self.players.read().await.contains_key(xuid) {
             return Err(GameWorldError::PlayerAlreadySpawned(xuid.to_owned()));
@@ -82,13 +84,14 @@ impl GameWorld {
             .generate_chunk(&self.generator, chunk_position)
             .await?;
 
-        let id = self.next_entity_id.fetch_add(1, Ordering::Relaxed);
-        if id == u64::MAX {
-            return Err(EntityError::EntityLimitExceeded {
+        let id = self
+            .next_entity_id
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+                current.checked_add(1)
+            })
+            .map_err(|_| EntityError::EntityLimitExceeded {
                 limit: DEFAULT_MAX_ENTITIES,
-            }
-            .into());
-        }
+            })?;
 
         let entity_id = EntityId(id);
         let entity = Entity::new(
