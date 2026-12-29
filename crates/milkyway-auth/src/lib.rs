@@ -579,13 +579,13 @@ mod tests {
     #[test]
     fn rejects_tokens_that_expire_before_they_are_issued_or_activated() {
         let now = 1_800_000_000;
-        let mut claims = valid_claims_at(now);
-        claims["exp"] = Value::from(now - 1);
+        let mut claims = valid_claims_at(now + 50);
+        claims["exp"] = Value::from(now + 30);
         assert!(validate_claims_at(&claims, now).is_err());
 
         let mut claims = valid_claims_at(now);
-        claims["nbf"] = Value::from(now + 120);
-        claims["exp"] = Value::from(now + 60);
+        claims["nbf"] = Value::from(now + 30);
+        claims["exp"] = Value::from(now + 20);
         assert!(validate_claims_at(&claims, now).is_err());
     }
 
