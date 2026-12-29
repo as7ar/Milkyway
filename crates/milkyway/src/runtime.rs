@@ -1349,7 +1349,7 @@ mod tests {
                 client: client_data_token,
             },
         };
-        let login_batch = encode_packet(&login, ProtocolVersion::V1_26_70).unwrap();
+        let login_batch = encode_packet(&login, version).unwrap();
         client.send(&compression.encode(&login_batch).unwrap()).await.unwrap();
 
         let handshake_message = timeout(Duration::from_secs(5), client.recv())
