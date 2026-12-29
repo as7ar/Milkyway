@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, HashMap};
 
 use crate::{
-    BlockStateId, BlockStorage, WorldError, MAX_BLOCK_PALETTE_ENTRIES,
-    MAX_NETWORK_CHUNK_DATA_SIZE, MAX_NETWORK_SUB_CHUNK_BYTES, SUB_CHUNK_VOLUME,
+    BlockStateId, BlockStorage, WorldError, MAX_BLOCK_PALETTE_ENTRIES, MAX_NETWORK_CHUNK_DATA_SIZE,
+    MAX_NETWORK_SUB_CHUNK_BYTES, SUB_CHUNK_VOLUME,
 };
 
 #[derive(Debug, thiserror::Error, Clone, PartialEq, Eq)]
@@ -254,7 +254,7 @@ impl ChunkColumn {
                 match self.sections.get(&section_y) {
                     Some(section) => {
                         data.extend_from_slice(&section.encode_network(&mut resolve_runtime_id)?)
-                    },
+                    }
                     None => data.extend_from_slice(&[9, 0, section_y as u8]),
                 }
             }

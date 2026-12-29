@@ -1,8 +1,6 @@
 use std::collections::HashMap;
 
-use crate::{
-    BlockStateId, WorldError, MAX_BLOCK_PALETTE_ENTRIES, SUB_CHUNK_VOLUME,
-};
+use crate::{BlockStateId, WorldError, MAX_BLOCK_PALETTE_ENTRIES, SUB_CHUNK_VOLUME};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BlockStorage {

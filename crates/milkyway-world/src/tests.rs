@@ -1,5 +1,3 @@
-#[cfg(test)]
-mod tests {
     use crate::*;
     use std::sync::Arc;
 
@@ -271,4 +269,3 @@ mod tests {
             Err(WorldError::PositionOutsideDimension { .. })
         ));
     }
-}
