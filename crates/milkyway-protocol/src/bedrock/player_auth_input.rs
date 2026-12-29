@@ -134,13 +134,13 @@ impl PlayerAuthInputPacket {
             return Err(CodecError::InvalidPacketFields("PlayerAuthInput head rotation is non-finite"));
         }
         let valid_input_mode = match version {
-            ProtocolVersion::V1_26_60 => matches!(self.input_mode, 0 | 1 | 2 | 3 | 5),
-            ProtocolVersion::V1_26_70 => matches!(self.input_mode, 0 | 1 | 2 | 3 | 5 | 6),
+            ProtocolVersion::V1_26_60 => matches!(self.input_mode, 0 | 1 | 2 | 3),
+            ProtocolVersion::V1_26_70 => matches!(self.input_mode, 0 | 1 | 2 | 3 | 5),
             _ => false,
         };
         if !valid_input_mode
-            || !matches!(self.play_mode, 0 | 1 | 2 | 7 | 9)
-            || !matches!(self.interaction_model, 0..=3)
+            || !matches!(self.play_mode, 0 | 1 | 2 | 7)
+            || !matches!(self.interaction_model, 0..=2)
         {
             return Err(CodecError::InvalidPacketFields("PlayerAuthInput contains an unsupported input mode"));
         }
@@ -227,7 +227,7 @@ impl BedrockPacketCodec for PlayerAuthInputPacket {
             raw_move_vector: read_vec2(reader)?,
             ..packet
         };
-        packet.validate_values()?;
+        packet.validate_values(version)?;
         Ok(packet)
     }
 }
@@ -323,6 +323,22 @@ mod tests {
             value.encode_payload(ProtocolVersion::V1_26_70, &mut writer),
             Err(CodecError::LengthLimitExceeded { .. })
         ));
+    }
+
+    #[test]
+    fn validates_input_enums_against_the_selected_protocol_version() {
+        let mut value = packet();
+        value.input_mode = 5;
+        let mut writer = Writer::default();
+        assert!(value.encode_payload(ProtocolVersion::V1_26_60, &mut writer).is_err());
+        value.encode_payload(ProtocolVersion::V1_26_70, &mut writer).unwrap();
+
+        value.input_mode = 1;
+        value.play_mode = 9;
+        assert!(value.encode_payload(ProtocolVersion::V1_26_70, &mut writer).is_err());
+        value.play_mode = 0;
+        value.interaction_model = 3;
+        assert!(value.encode_payload(ProtocolVersion::V1_26_70, &mut writer).is_err());
     }
 
     #[test]
