@@ -376,6 +376,17 @@ fn parse_jwks(jwks: JwkSet) -> Result<HashMap<String, RsaKey>, AuthError> {
 }
 
 fn validate_claims(claims: &Value) -> std::result::Result<(), String> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| "system clock is before the Unix epoch".to_owned())?
+        .as_secs() as i64;
+    validate_claims_at(claims, now)
+}
+
+fn validate_claims_at(
+    claims: &Value,
+    now: i64,
+) -> std::result::Result<(), String> {
     if claims.get("iss").and_then(Value::as_str) != Some(MOJANG_ISSUER) {
         return Err("GameServerToken issuer is invalid".to_owned());
     }
@@ -391,10 +402,6 @@ fn validate_claims(claims: &Value) -> std::result::Result<(), String> {
         return Err("GameServerToken audience is invalid".to_owned());
     }
 
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_err(|_| "system clock is before the Unix epoch".to_owned())?
-        .as_secs() as i64;
     let expiration = numeric_date(claims.get("exp"))
         .ok_or_else(|| "GameServerToken is missing a valid expiration".to_owned())?;
     if expiration <= now.saturating_sub(CLOCK_SKEW_SECONDS) {
@@ -406,12 +413,18 @@ fn validate_claims(claims: &Value) -> std::result::Result<(), String> {
     if issued_at > now.saturating_add(CLOCK_SKEW_SECONDS) {
         return Err("GameServerToken issued-at time is in the future".to_owned());
     }
+    if issued_at > expiration {
+        return Err("GameServerToken expires before it was issued".to_owned());
+    }
 
     if let Some(not_before) = claims.get("nbf") {
         let not_before = numeric_date(Some(not_before))
             .ok_or_else(|| "GameServerToken has an invalid not-before time".to_owned())?;
         if not_before > now.saturating_add(CLOCK_SKEW_SECONDS) {
             return Err("GameServerToken is not active yet".to_owned());
+        }
+        if not_before > expiration {
+            return Err("GameServerToken expires before it becomes active".to_owned());
         }
     }
 
@@ -561,6 +574,29 @@ mod tests {
         claims["nbf"] = Value::from(now + CLOCK_SKEW_SECONDS + 1);
 
         assert!(validate_claims(&claims).is_err());
+    }
+
+    #[test]
+    fn rejects_tokens_that_expire_before_they_are_issued_or_activated() {
+        let now = 1_800_000_000;
+        let mut claims = valid_claims_at(now);
+        claims["exp"] = Value::from(now - 1);
+        assert!(validate_claims_at(&claims, now).is_err());
+
+        let mut claims = valid_claims_at(now);
+        claims["nbf"] = Value::from(now + 120);
+        claims["exp"] = Value::from(now + 60);
+        assert!(validate_claims_at(&claims, now).is_err());
+    }
+
+    #[test]
+    fn accepts_consistent_issued_at_and_not_before_claims() {
+        let now = 1_800_000_000;
+        let mut claims = valid_claims_at(now - 30);
+        claims["nbf"] = Value::from(now - 10);
+        claims["exp"] = Value::from(now + 3600);
+
+        assert!(validate_claims_at(&claims, now).is_ok());
     }
 
     #[test]
