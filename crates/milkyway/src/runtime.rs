@@ -6,7 +6,7 @@ use std::time::Duration;
 use milkyway_auth::{AuthError, BedrockHandshakeSigner, MojangTokenVerifier, MOJANG_ISSUER};
 use milkyway_network::{
     Channel, ClientAuth, ClientIdentity, Jwt, Message, NetworkConfig, NetworkConnection,
-    NetworkError, NetworkServer, TokenVerifier,
+    NetworkError, NetworkServer, ServerInfo, TokenVerifier,
 };
 use milkyway_protocol::bedrock::{
     BatchCompression, BatchError, BedrockBatch, BedrockPacket, BedrockPacketCodec,
@@ -76,11 +76,21 @@ impl ServerConfig {
         identity_path: std::path::PathBuf,
         allow_unauthenticated: bool,
     ) -> Self {
-        Self::new(NetworkConfig::with_defaults(
+        let mut network = NetworkConfig::with_defaults(
             signaling_addr,
             identity_path,
             allow_unauthenticated,
-        ))
+        );
+        network.server_info = ServerInfo {
+            name: "MilkyWay".to_owned(),
+            protocol: ProtocolVersion::V1_26_70.number(),
+            version: ProtocolVersion::V1_26_70.game_version().to_owned(),
+            level: "MilkyWay".to_owned(),
+            players: 0,
+            max_players: network.max_connections.min(u32::MAX as usize) as u32,
+            game_type: 0,
+        };
+        Self::new(network)
     }
 
     pub fn new(network: NetworkConfig) -> Self {
@@ -1757,6 +1767,21 @@ mod tests {
     use std::net::SocketAddr;
     use tempfile::tempdir;
     use tokio::time::timeout;
+
+    #[test]
+    fn default_server_info_advertises_the_latest_supported_bedrock_version() {
+        let config = ServerConfig::from_bind_address(
+            "127.0.0.1:19132".parse().unwrap(),
+            std::path::PathBuf::from("server.pem"),
+            true,
+        );
+
+        assert_eq!(config.network.server_info.name, "MilkyWay");
+        assert_eq!(config.network.server_info.protocol, 2259);
+        assert_eq!(config.network.server_info.version, "1.26.70");
+        assert_eq!(config.network.server_info.level, "MilkyWay");
+        assert_eq!(config.network.server_info.max_players, 128);
+    }
 
     fn authenticated_login_fixture() -> (LoginPacket, ClientIdentity, JwkSetVerifier) {
         let auth_key = SigningKey::generate();
