@@ -150,8 +150,10 @@ Implement in milkyway-world and milkyway-entity, integrating through the engine 
 
 - [x] Define validated world settings, dimensions, block/chunk coordinates, chunk columns, sub-chunks, and bounded paletted block-state storage.
 - [x] Generate and serialize bounded 5×5 chunk areas around joining players and send them as Bedrock LevelChunk packets.
-- [x] Handle optional ClientCacheStatus during empty resource-pack negotiation and wait for the client's SetLocalPlayerAsInitialized acknowledgment before sending PlayerSpawn.
-- [ ] Complete the remaining protocol bootstrap packets.
+- [x] Accept and validate ClientCacheStatus before Login, including when it arrives in a separate batch.
+- [x] Send baseline ItemRegistry, CreativeContent, BiomeDefinitionList, and AvailableActorIdentifiers packets during initial world bootstrap; populate complete vanilla registries remains pending.
+- [x] Wait for the client's SetLocalPlayerAsInitialized acknowledgment before sending PlayerSpawn.
+- [ ] Complete and validate the full protocol bootstrap data for supported client versions.
 - [x] Stream newly visible chunks as players move, without retransmitting chunks that remain in the current view window.
 - [x] Update the Bedrock chunk publisher position and bounded view radius as players cross chunk boundaries, allowing the client to discard chunks outside its active view.
 - [x] Implement versioned, checksum-validated chunk persistence with atomic writes, bounded async reads, and world-integrated async load/save.
