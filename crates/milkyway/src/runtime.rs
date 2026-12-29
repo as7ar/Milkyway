@@ -15,7 +15,7 @@ use milkyway_protocol::bedrock::{
     RequestNetworkSettingsPacket, ResourcePackClientResponse, ResourcePackClientResponsePacket,
     ResourcePackStackPacket, ResourcePacksInfoPacket, SctpRecoveryProfile,
     ServerToClientHandshakePacket, StartGamePacket, LevelSettings, SpawnPosition, Writer,
-    PlayerAuthInputPacket,
+    PlayerAuthInputPacket, CorrectPlayerMovePredictionPacket, PlayerMovementSettings,
 };
 use milkyway_world::{BlockPos, Dimension, WorldSettings};
 use crate::{GameWorld, GameWorldError, PlayerSession, PlayerSessionRegistry, SessionError};
@@ -856,6 +856,10 @@ async fn run_login_exchange(
     };
     start_game.level_name = settings.name.clone();
     start_game.server_version = version.game_version().to_owned();
+    start_game.movement_settings = PlayerMovementSettings {
+        rewind_history_size: 20,
+        server_authoritative_block_breaking: false,
+    };
     send_packet(connection, &start_game, version, Some(&compression)).await?;
 
     for chunk_packet in config
@@ -876,7 +880,15 @@ async fn run_login_exchange(
     )
     .await?;
     tracing::info!("Bedrock player entered the initial world session");
-    run_play_session(connection, config, shutdown, version, &compression).await
+    run_play_session(
+        connection,
+        config,
+        shutdown,
+        version,
+        &compression,
+        &authenticated.xuid,
+    )
+    .await
 }
 
 async fn run_play_session(
@@ -885,6 +897,7 @@ async fn run_play_session(
     shutdown: &mut watch::Receiver<bool>,
     version: ProtocolVersion,
     compression: &BatchCompression,
+    xuid: &str,
 ) -> Result<()> {
     loop {
         let Some(message) = receive_message_or_disconnect(
@@ -944,17 +957,53 @@ async fn run_play_session(
         for packet in batch.packets() {
             match packet.id {
                 144 => {
-                    if let Err(error) = PlayerAuthInputPacket::decode(version, &packet.payload) {
-                        tracing::debug!(%error, "Rejected malformed or unsupported PlayerAuthInput packet");
-                        send_disconnect(
-                            connection,
-                            version,
-                            49,
-                            "Unsupported or malformed player input.",
-                            Some(compression),
-                        )
-                        .await?;
-                        return Ok(());
+                    let input = match PlayerAuthInputPacket::decode(version, &packet.payload) {
+                        Ok(input) => input,
+                        Err(error) => {
+                            tracing::debug!(%error, "Rejected malformed or unsupported PlayerAuthInput packet");
+                            send_disconnect(
+                                connection,
+                                version,
+                                49,
+                                "Unsupported or malformed player input.",
+                                Some(compression),
+                            )
+                            .await?;
+                            return Ok(());
+                        }
+                    };
+                    let movement = match config.game_world.apply_player_input(xuid, &input).await {
+                        Ok(movement) => movement,
+                        Err(error) => {
+                            tracing::debug!(%error, "Rejected invalid player movement input");
+                            send_disconnect(
+                                connection,
+                                version,
+                                49,
+                                "Invalid player movement input.",
+                                Some(compression),
+                            )
+                            .await?;
+                            return Ok(());
+                        }
+                    };
+                    if movement.corrected {
+                        let correction = CorrectPlayerMovePredictionPacket {
+                            position: [
+                                movement.position.x,
+                                movement.position.y,
+                                movement.position.z,
+                            ],
+                            position_delta: [
+                                movement.position_delta.x,
+                                movement.position_delta.y,
+                                movement.position_delta.z,
+                            ],
+                            rotation: [movement.rotation.pitch, movement.rotation.yaw],
+                            on_ground: movement.on_ground,
+                            tick: movement.tick,
+                        };
+                        send_packet(connection, &correction, version, Some(compression)).await?;
                     }
                 }
                 5 => return Ok(()),

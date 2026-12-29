@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use milkyway_protocol::bedrock::LevelChunkPacket;
+use milkyway_protocol::bedrock::{LevelChunkPacket, PlayerAuthInputPacket};
 use milkyway_entity::{
     Entity, EntityError, EntityId, EntityKind, EntityRegistry, EntityRuntimeId, Rotation, Transform, Vec3,
 };
@@ -16,6 +16,10 @@ const PLAYER_ENTITY_KIND: EntityKind = EntityKind(1);
 const DEFAULT_MAX_ENTITIES: usize = 16_384;
 const PLAYER_HALF_WIDTH: f32 = 0.3;
 const PLAYER_HEIGHT: f32 = 1.8;
+const MAX_PLAYER_INPUT_TICK_GAP: u64 = 20;
+const MAX_HORIZONTAL_DISTANCE_PER_TICK: f32 = 0.18;
+const MAX_VERTICAL_DISTANCE_PER_TICK: f32 = 0.5;
+const MOVEMENT_POSITION_TOLERANCE: f32 = 0.15;
 
 #[derive(Debug, thiserror::Error)]
 pub enum GameWorldError {
@@ -35,6 +39,8 @@ pub enum GameWorldError {
     ChunkSerialization(#[from] milkyway_world::ChunkSerializationError),
     #[error("requested player movement is invalid or exceeds the movement limit")]
     InvalidMovement,
+    #[error("player input tick is duplicated, stale, or too far ahead")]
+    InvalidInputTick,
     #[error("chunk streaming radius must be between zero and four")]
     InvalidChunkRadius,
 }
@@ -47,6 +53,17 @@ pub struct GameWorld {
     players: Arc<RwLock<HashMap<String, EntityId>>>,
     next_entity_id: AtomicU64,
     movement_lock: Mutex<()>,
+    player_input_ticks: RwLock<HashMap<String, u64>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PlayerMovementResult {
+    pub position: Vec3,
+    pub rotation: Rotation,
+    pub position_delta: Vec3,
+    pub on_ground: bool,
+    pub tick: u64,
+    pub corrected: bool,
 }
 
 impl GameWorld {
@@ -74,6 +91,7 @@ impl GameWorld {
             players: Arc::new(RwLock::new(HashMap::new())),
             next_entity_id: AtomicU64::new(1),
             movement_lock: Mutex::new(()),
+            player_input_ticks: RwLock::new(HashMap::new()),
         })
     }
 
@@ -127,12 +145,14 @@ impl GameWorld {
     }
 
     pub async fn remove_player(&self, xuid: &str) -> Result<EntityId, GameWorldError> {
+        let _movement = self.movement_lock.lock().await;
         let mut entities = self.entities.write().await;
         let mut players = self.players.write().await;
         let entity_id = players
             .remove(xuid)
             .ok_or_else(|| GameWorldError::PlayerNotSpawned(xuid.to_owned()))?;
         entities.remove(entity_id);
+        self.player_input_ticks.write().await.remove(xuid);
         Ok(entity_id)
     }
 
@@ -296,6 +316,102 @@ impl GameWorld {
         Ok(position)
     }
 
+    pub async fn apply_player_input(
+        &self,
+        xuid: &str,
+        input: &PlayerAuthInputPacket,
+    ) -> Result<PlayerMovementResult, GameWorldError> {
+        let requested = Vec3::new(input.position.x, input.position.y, input.position.z);
+        let rotation = Rotation::new(input.rotation.x, input.rotation.y);
+        if !requested.is_finite()
+            || !rotation.pitch.is_finite()
+            || !rotation.yaw.is_finite()
+            || rotation.pitch.abs() > 90.0
+            || requested.x.abs() > 30_000_000.0
+            || requested.z.abs() > 30_000_000.0
+            || input.move_vector.x.abs() > 1.01
+            || input.move_vector.y.abs() > 1.01
+        {
+            return Err(GameWorldError::InvalidMovement);
+        }
+
+        let _movement = self.movement_lock.lock().await;
+        let entity_id = *self
+            .players
+            .read()
+            .await
+            .get(xuid)
+            .ok_or_else(|| GameWorldError::PlayerNotSpawned(xuid.to_owned()))?;
+        let current = self
+            .entities
+            .read()
+            .await
+            .get(entity_id)
+            .ok_or_else(|| GameWorldError::PlayerNotSpawned(xuid.to_owned()))?
+            .transform();
+
+        let tick_delta = {
+            let mut ticks = self.player_input_ticks.write().await;
+            let delta = match ticks.get(xuid) {
+                Some(previous) => input
+                    .client_tick
+                    .checked_sub(*previous)
+                    .filter(|delta| *delta > 0 && *delta <= MAX_PLAYER_INPUT_TICK_GAP)
+                    .ok_or(GameWorldError::InvalidInputTick)?,
+                None => 1,
+            };
+            ticks.insert(xuid.to_owned(), input.client_tick);
+            delta
+        };
+
+        let dx = requested.x - current.position.x;
+        let dy = requested.y - current.position.y;
+        let dz = requested.z - current.position.z;
+        let horizontal_distance = dx.mul_add(dx, dz * dz).sqrt();
+        let max_horizontal = MAX_HORIZONTAL_DISTANCE_PER_TICK * tick_delta as f32
+            + MOVEMENT_POSITION_TOLERANCE;
+        let max_vertical = MAX_VERTICAL_DISTANCE_PER_TICK * tick_delta as f32
+            + MOVEMENT_POSITION_TOLERANCE;
+
+        let mut position = current.position;
+        let mut corrected = horizontal_distance > max_horizontal || dy.abs() > max_vertical;
+        if !corrected {
+            for (axis, delta) in [(0, dx), (1, dy), (2, dz)] {
+                let mut candidate = position;
+                match axis {
+                    0 => candidate.x += delta,
+                    1 => candidate.y += delta,
+                    _ => candidate.z += delta,
+                }
+                if !self.collides(candidate).await? {
+                    position = candidate;
+                } else {
+                    corrected = true;
+                }
+            }
+        }
+
+        let transform = Transform::new(position, rotation, Vec3::ZERO);
+        self.entities
+            .write()
+            .await
+            .get_mut(entity_id)
+            .ok_or_else(|| GameWorldError::PlayerNotSpawned(xuid.to_owned()))?
+            .set_transform(transform)?;
+
+        let on_ground = self
+            .collides(Vec3::new(position.x, position.y - 0.05, position.z))
+            .await?;
+        Ok(PlayerMovementResult {
+            position,
+            rotation,
+            position_delta: Vec3::ZERO,
+            on_ground,
+            tick: input.client_tick,
+            corrected,
+        })
+    }
+
     async fn collides(&self, position: Vec3) -> Result<bool, GameWorldError> {
         let min_x = (position.x - PLAYER_HALF_WIDTH).floor() as i32;
         let max_x = (position.x + PLAYER_HALF_WIDTH).floor() as i32;
@@ -443,6 +559,71 @@ mod tests {
             world.chunk_packets_around(Vec3::new(0.5, 64.0, 0.5), 5).await,
             Err(GameWorldError::InvalidChunkRadius)
         ));
+    }
+
+    fn player_input(position: Vec3, tick: u64) -> PlayerAuthInputPacket {
+        PlayerAuthInputPacket {
+            rotation: milkyway_protocol::bedrock::PlayerAuthVec2::new(0.0, 0.0),
+            position: milkyway_protocol::bedrock::PlayerAuthVec3::new(position.x, position.y, position.z),
+            move_vector: milkyway_protocol::bedrock::PlayerAuthVec2::new(0.0, 1.0),
+            head_rotation: 0.0,
+            input_flags: Vec::new(),
+            input_mode: 1,
+            play_mode: 0,
+            interaction_model: 1,
+            interact_rotation: milkyway_protocol::bedrock::PlayerAuthVec2::new(0.0, 0.0),
+            client_tick: tick,
+            position_delta: milkyway_protocol::bedrock::PlayerAuthVec3::new(0.0, 0.0, 0.0),
+            analog_move_vector: milkyway_protocol::bedrock::PlayerAuthVec2::new(0.0, 1.0),
+            camera_orientation: milkyway_protocol::bedrock::PlayerAuthVec3::new(0.0, 0.0, 1.0),
+            raw_move_vector: milkyway_protocol::bedrock::PlayerAuthVec2::new(0.0, 1.0),
+        }
+    }
+
+    #[tokio::test]
+    async fn accepts_bounded_player_input_and_rejects_replayed_ticks() {
+        let world = game_world();
+        world.spawn_player("xuid-1").await.unwrap();
+
+        let result = world
+            .apply_player_input("xuid-1", &player_input(Vec3::new(0.65, 64.0, 0.5), 1))
+            .await
+            .unwrap();
+        assert!(!result.corrected);
+        assert_eq!(result.position, Vec3::new(0.65, 64.0, 0.5));
+        assert!(result.on_ground);
+
+        assert!(matches!(
+            world
+                .apply_player_input("xuid-1", &player_input(Vec3::new(0.7, 64.0, 0.5), 1))
+                .await,
+            Err(GameWorldError::InvalidInputTick)
+        ));
+    }
+
+    #[tokio::test]
+    async fn corrects_movement_through_blocks_and_excessive_displacement() {
+        let world = game_world();
+        world.spawn_player("xuid-1").await.unwrap();
+        world
+            .world()
+            .set_block(BlockPos::new(1, 64, 0), BlockStateId(1))
+            .await
+            .unwrap();
+
+        let collision = world
+            .apply_player_input("xuid-1", &player_input(Vec3::new(0.8, 64.0, 0.5), 1))
+            .await
+            .unwrap();
+        assert!(collision.corrected);
+        assert_eq!(collision.position, Vec3::new(0.5, 64.0, 0.5));
+
+        let excessive = world
+            .apply_player_input("xuid-1", &player_input(Vec3::new(10.0, 64.0, 0.5), 2))
+            .await
+            .unwrap();
+        assert!(excessive.corrected);
+        assert_eq!(excessive.position, Vec3::new(0.5, 64.0, 0.5));
     }
 
     #[tokio::test]
