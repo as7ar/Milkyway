@@ -188,6 +188,18 @@ mod tests {
     }
 
     #[test]
+    fn defaults_udp_bind_to_the_signaling_port_when_overridden() {
+        let arguments = parse_arguments([
+            "--bind".to_owned(),
+            "0.0.0.0:25565".to_owned(),
+        ])
+        .unwrap()
+        .unwrap();
+
+        assert_eq!(arguments.udp_bind_address, "0.0.0.0:25565".parse::<SocketAddr>().unwrap());
+    }
+
+    #[test]
     fn parses_explicit_local_testing_configuration() {
         let arguments = parse_arguments([
             "--bind".to_owned(),
