@@ -383,10 +383,7 @@ fn validate_claims(claims: &Value) -> std::result::Result<(), String> {
     validate_claims_at(claims, now)
 }
 
-fn validate_claims_at(
-    claims: &Value,
-    now: i64,
-) -> std::result::Result<(), String> {
+fn validate_claims_at(claims: &Value, now: i64) -> std::result::Result<(), String> {
     if claims.get("iss").and_then(Value::as_str) != Some(MOJANG_ISSUER) {
         return Err("GameServerToken issuer is invalid".to_owned());
     }
