@@ -178,13 +178,28 @@ impl fmt::Display for BatchError {
             Self::TruncatedVarUInt => formatter.write_str("truncated VarUInt"),
             Self::VarUIntOverflow => formatter.write_str("VarUInt exceeds 32 bits"),
             Self::EmptyPacket => formatter.write_str("Bedrock packet length is zero"),
-            Self::TruncatedPacket => formatter.write_str("Bedrock packet exceeds remaining batch data"),
-            Self::InvalidPacketHeader(header) => write!(formatter, "invalid Bedrock packet header: {header:#x}"),
-            Self::InvalidPacketId(id) => write!(formatter, "Bedrock packet ID exceeds 10 bits: {id}"),
-            Self::InvalidSubClientId(id) => write!(formatter, "invalid Bedrock sub-client ID: {id}"),
-            Self::PacketTooLarge(size) => write!(formatter, "Bedrock packet exceeds size limit: {size}"),
-            Self::BatchTooLarge(size) => write!(formatter, "Bedrock batch exceeds size limit: {size}"),
-            Self::TooManyPackets(count) => write!(formatter, "Bedrock batch contains too many packets: {count}"),
+            Self::TruncatedPacket => {
+                formatter.write_str("Bedrock packet exceeds remaining batch data")
+            }
+            Self::InvalidPacketHeader(header) => {
+                write!(formatter, "invalid Bedrock packet header: {header:#x}")
+            }
+            Self::InvalidPacketId(id) => {
+                write!(formatter, "Bedrock packet ID exceeds 10 bits: {id}")
+            }
+            Self::InvalidSubClientId(id) => {
+                write!(formatter, "invalid Bedrock sub-client ID: {id}")
+            }
+            Self::PacketTooLarge(size) => {
+                write!(formatter, "Bedrock packet exceeds size limit: {size}")
+            }
+            Self::BatchTooLarge(size) => {
+                write!(formatter, "Bedrock batch exceeds size limit: {size}")
+            }
+            Self::TooManyPackets(count) => write!(
+                formatter,
+                "Bedrock batch contains too many packets: {count}"
+            ),
         }
     }
 }
@@ -253,12 +268,18 @@ mod tests {
     fn round_trips_empty_payload() {
         let batch = BedrockBatch::from_packets(vec![BedrockPacket::new(0x02, Vec::new()).unwrap()]);
 
-        assert_eq!(BedrockBatch::decode(&batch.encode().unwrap()).unwrap(), batch);
+        assert_eq!(
+            BedrockBatch::decode(&batch.encode().unwrap()).unwrap(),
+            batch
+        );
     }
 
     #[test]
     fn decodes_batch_without_raknet_marker() {
-        let batch = BedrockBatch::from_packets(vec![BedrockPacket::new(0x01, b"payload".to_vec()).unwrap()]);
+        let batch =
+            BedrockBatch::from_packets(
+                vec![BedrockPacket::new(0x01, b"payload".to_vec()).unwrap()],
+            );
         let encoded = batch.encode().unwrap();
         assert_eq!(BedrockBatch::decode(&encoded).unwrap(), batch);
         assert_ne!(encoded.first(), Some(&0xfe));
@@ -274,8 +295,14 @@ mod tests {
 
     #[test]
     fn rejects_too_many_packets_before_encoding() {
-        let batch = BedrockBatch::from_packets(vec![BedrockPacket::new(0x01, Vec::new()).unwrap(); MAX_BATCH_PACKETS + 1]);
-        assert_eq!(batch.encode(), Err(BatchError::TooManyPackets(MAX_BATCH_PACKETS + 1)));
+        let batch = BedrockBatch::from_packets(vec![
+            BedrockPacket::new(0x01, Vec::new()).unwrap();
+            MAX_BATCH_PACKETS + 1
+        ]);
+        assert_eq!(
+            batch.encode(),
+            Err(BatchError::TooManyPackets(MAX_BATCH_PACKETS + 1))
+        );
     }
 
     #[test]

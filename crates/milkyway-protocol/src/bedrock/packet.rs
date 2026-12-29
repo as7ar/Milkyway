@@ -69,26 +69,41 @@ impl PacketRegistry {
         ProtocolVersion::from_number(version.number()).map(|_| Self { version })
     }
 
-    pub const fn version(self) -> ProtocolVersion { self.version }
+    pub const fn version(self) -> ProtocolVersion {
+        self.version
+    }
 
     pub fn get_by_id(self, id: u32) -> Option<&'static PacketDescriptor> {
-        PACKET_DESCRIPTORS.iter().find(|packet| packet.id == id && packet.supports(self.version))
+        PACKET_DESCRIPTORS
+            .iter()
+            .find(|packet| packet.id == id && packet.supports(self.version))
     }
 
     pub fn get_by_name(self, name: &str) -> Option<&'static PacketDescriptor> {
-        PACKET_DESCRIPTORS.iter().find(|packet| packet.name == name && packet.supports(self.version))
+        PACKET_DESCRIPTORS
+            .iter()
+            .find(|packet| packet.name == name && packet.supports(self.version))
     }
 
     pub fn packets(self) -> impl Iterator<Item = &'static PacketDescriptor> {
-        PACKET_DESCRIPTORS.iter().filter(move |packet| packet.supports(self.version))
+        PACKET_DESCRIPTORS
+            .iter()
+            .filter(move |packet| packet.supports(self.version))
     }
 }
 
 pub trait BedrockPacketCodec: Sized {
     const ID: u32;
 
-    fn encode_payload(&self, version: ProtocolVersion, writer: &mut Writer) -> super::binary::Result<()>;
-    fn decode_payload(version: ProtocolVersion, reader: &mut Reader<'_>) -> super::binary::Result<Self>;
+    fn encode_payload(
+        &self,
+        version: ProtocolVersion,
+        writer: &mut Writer,
+    ) -> super::binary::Result<()>;
+    fn decode_payload(
+        version: ProtocolVersion,
+        reader: &mut Reader<'_>,
+    ) -> super::binary::Result<Self>;
 }
 
 #[cfg(test)]
@@ -99,7 +114,9 @@ mod tests {
     fn registry_resolves_packet_ids_and_directions_for_supported_versions() {
         for version in [ProtocolVersion::V1_26_60, ProtocolVersion::V1_26_70] {
             let registry = PacketRegistry::new(version).unwrap();
-            let request = registry.get_by_id(REQUEST_NETWORK_SETTINGS_PACKET_ID).unwrap();
+            let request = registry
+                .get_by_id(REQUEST_NETWORK_SETTINGS_PACKET_ID)
+                .unwrap();
             let settings = registry.get_by_name("NetworkSettings").unwrap();
 
             assert_eq!(request.direction, PacketDirection::ClientToServer);

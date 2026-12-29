@@ -96,8 +96,9 @@ impl NetworkServer {
 
         let identity = ServerIdentity::load_or_generate(&config.identity_path)?;
         let mut transport = config.transport;
-        transport.max_pending_connections =
-            transport.max_pending_connections.min(config.max_connections);
+        transport.max_pending_connections = transport
+            .max_pending_connections
+            .min(config.max_connections);
         transport.accept_backlog = transport.accept_backlog.min(config.max_connections);
 
         let listener = NetherNetListener::bind(
@@ -244,7 +245,10 @@ impl NetworkConnection {
 
     /// Sends a message on the unreliable data channel.
     pub async fn send_unreliable(&self, payload: &[u8]) -> Result<()> {
-        self.connection.send_unreliable(payload).await.map_err(Into::into)
+        self.connection
+            .send_unreliable(payload)
+            .await
+            .map_err(Into::into)
     }
 
     /// Sends a message using the selected data channel.

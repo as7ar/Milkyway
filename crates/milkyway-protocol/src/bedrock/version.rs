@@ -5,7 +5,9 @@ impl ProtocolVersion {
     pub const V1_26_60: Self = Self(2225);
     pub const V1_26_70: Self = Self(2259);
 
-    pub const fn number(self) -> u32 { self.0 }
+    pub const fn number(self) -> u32 {
+        self.0
+    }
 
     pub const fn from_number(number: u32) -> Option<Self> {
         match number {
@@ -30,8 +32,14 @@ mod tests {
 
     #[test]
     fn recognizes_only_explicitly_supported_protocol_versions() {
-        assert_eq!(ProtocolVersion::from_number(2225), Some(ProtocolVersion::V1_26_60));
-        assert_eq!(ProtocolVersion::from_number(2259), Some(ProtocolVersion::V1_26_70));
+        assert_eq!(
+            ProtocolVersion::from_number(2225),
+            Some(ProtocolVersion::V1_26_60)
+        );
+        assert_eq!(
+            ProtocolVersion::from_number(2259),
+            Some(ProtocolVersion::V1_26_70)
+        );
         assert_eq!(ProtocolVersion::from_number(2272), None);
     }
 }

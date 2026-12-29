@@ -9,10 +9,7 @@ use milkyway_network::{
 #[tokio::test]
 async fn exchanges_reliable_unreliable_and_fragmented_messages() {
     let directory = tempfile::tempdir().unwrap();
-    let mut config = NetworkConfig::new(
-        "127.0.0.1:0".parse().unwrap(),
-        ServerInfo::default(),
-    );
+    let mut config = NetworkConfig::new("127.0.0.1:0".parse().unwrap(), ServerInfo::default());
     config.identity_path = directory.path().join("server_identity_key.pem");
     config.transport.include_loopback_candidates = true;
     config.allow_unauthenticated = true;
@@ -26,9 +23,11 @@ async fn exchanges_reliable_unreliable_and_fragmented_messages() {
     .unwrap();
 
     // Cancelling a pending accept must not cancel the listener itself.
-    assert!(tokio::time::timeout(Duration::from_millis(50), server.accept())
-        .await
-        .is_err());
+    assert!(
+        tokio::time::timeout(Duration::from_millis(50), server.accept())
+            .await
+            .is_err()
+    );
 
     let url = format!("http://{}", server.local_addr());
     let (client_connection, _) = tokio::time::timeout(
@@ -54,7 +53,10 @@ async fn exchanges_reliable_unreliable_and_fragmented_messages() {
     assert_eq!(message.channel, Channel::Reliable);
     assert_eq!(message.payload.as_ref(), large_payload);
 
-    client_connection.send_unreliable(b"client-unreliable").await.unwrap();
+    client_connection
+        .send_unreliable(b"client-unreliable")
+        .await
+        .unwrap();
     let message = tokio::time::timeout(Duration::from_secs(5), server_connection.recv())
         .await
         .unwrap()
@@ -63,7 +65,10 @@ async fn exchanges_reliable_unreliable_and_fragmented_messages() {
     assert_eq!(message.payload.as_ref(), b"client-unreliable");
 
     let oversized_unreliable = vec![0xFF; 128 * 1024];
-    assert!(client_connection.send_unreliable(&oversized_unreliable).await.is_err());
+    assert!(client_connection
+        .send_unreliable(&oversized_unreliable)
+        .await
+        .is_err());
 
     server_connection.send(b"server-reliable").await.unwrap();
     let message = tokio::time::timeout(Duration::from_secs(5), client_connection.recv())
@@ -73,7 +78,10 @@ async fn exchanges_reliable_unreliable_and_fragmented_messages() {
     assert_eq!(message.channel, Channel::Reliable);
     assert_eq!(message.payload.as_ref(), b"server-reliable");
 
-    server_connection.send_unreliable(b"server-unreliable").await.unwrap();
+    server_connection
+        .send_unreliable(b"server-unreliable")
+        .await
+        .unwrap();
     let message = tokio::time::timeout(Duration::from_secs(5), client_connection.recv())
         .await
         .unwrap()
@@ -88,10 +96,7 @@ async fn exchanges_reliable_unreliable_and_fragmented_messages() {
 
 #[tokio::test]
 async fn rejects_connections_without_required_client_authentication() {
-    let config = NetworkConfig::new(
-        "127.0.0.1:0".parse().unwrap(),
-        ServerInfo::default(),
-    );
+    let config = NetworkConfig::new("127.0.0.1:0".parse().unwrap(), ServerInfo::default());
 
     let result = NetworkServer::bind(config).await;
 
@@ -104,10 +109,7 @@ async fn rejects_connections_without_required_client_authentication() {
 #[tokio::test]
 async fn rejects_zero_connection_capacity() {
     let directory = tempfile::tempdir().unwrap();
-    let mut config = NetworkConfig::new(
-        "127.0.0.1:0".parse().unwrap(),
-        ServerInfo::default(),
-    );
+    let mut config = NetworkConfig::new("127.0.0.1:0".parse().unwrap(), ServerInfo::default());
     config.identity_path = directory.path().join("server_identity_key.pem");
     config.max_connections = 0;
 
@@ -122,10 +124,7 @@ async fn rejects_zero_connection_capacity() {
 #[tokio::test]
 async fn enforces_connection_cap_and_recovers_capacity_after_disconnect() {
     let directory = tempfile::tempdir().unwrap();
-    let mut config = NetworkConfig::new(
-        "127.0.0.1:0".parse().unwrap(),
-        ServerInfo::default(),
-    );
+    let mut config = NetworkConfig::new("127.0.0.1:0".parse().unwrap(), ServerInfo::default());
     config.identity_path = directory.path().join("server_identity_key.pem");
     config.transport.include_loopback_candidates = true;
     config.max_connections = 1;
@@ -147,11 +146,10 @@ async fn enforces_connection_cap_and_recovers_capacity_after_disconnect() {
     .await
     .unwrap()
     .unwrap();
-    let first_server_connection =
-        tokio::time::timeout(Duration::from_secs(15), server.accept())
-            .await
-            .unwrap()
-            .unwrap();
+    let first_server_connection = tokio::time::timeout(Duration::from_secs(15), server.accept())
+        .await
+        .unwrap()
+        .unwrap();
 
     let second_client = NetherNetClient::new(NetherNetClientConfig {
         udp_bind_addrs: vec!["127.0.0.1:0".parse().unwrap()],
@@ -200,11 +198,10 @@ async fn enforces_connection_cap_and_recovers_capacity_after_disconnect() {
     .await
     .unwrap()
     .unwrap();
-    let third_server_connection =
-        tokio::time::timeout(Duration::from_secs(15), server.accept())
-            .await
-            .unwrap()
-            .unwrap();
+    let third_server_connection = tokio::time::timeout(Duration::from_secs(15), server.accept())
+        .await
+        .unwrap()
+        .unwrap();
 
     third_client_connection.close().await;
     third_server_connection.close().await;
@@ -213,10 +210,7 @@ async fn enforces_connection_cap_and_recovers_capacity_after_disconnect() {
 
 #[tokio::test]
 async fn rejects_connection_capacity_above_runtime_limit() {
-    let mut config = NetworkConfig::new(
-        "127.0.0.1:0".parse().unwrap(),
-        ServerInfo::default(),
-    );
+    let mut config = NetworkConfig::new("127.0.0.1:0".parse().unwrap(), ServerInfo::default());
     config.max_connections = usize::MAX;
 
     let result = NetworkServer::bind(config).await;
@@ -230,14 +224,10 @@ async fn rejects_connection_capacity_above_runtime_limit() {
 #[tokio::test]
 async fn rejects_clients_without_a_valid_identity_assertion() {
     let directory = tempfile::tempdir().unwrap();
-    let mut config = NetworkConfig::new(
-        "127.0.0.1:0".parse().unwrap(),
-        ServerInfo::default(),
-    );
+    let mut config = NetworkConfig::new("127.0.0.1:0".parse().unwrap(), ServerInfo::default());
     config.identity_path = directory.path().join("server_identity_key.pem");
     config.transport.include_loopback_candidates = true;
-    config.transport.client_auth =
-        ClientAuth::Required(Arc::new(JwkSetVerifier::new()));
+    config.transport.client_auth = ClientAuth::Required(Arc::new(JwkSetVerifier::new()));
 
     let mut server = NetworkServer::bind(config).await.unwrap();
     let client = NetherNetClient::new(NetherNetClientConfig {
@@ -269,10 +259,7 @@ async fn rejects_clients_without_a_valid_identity_assertion() {
 #[tokio::test]
 async fn shutdown_stops_the_signaling_listener() {
     let directory = tempfile::tempdir().unwrap();
-    let mut config = NetworkConfig::new(
-        "127.0.0.1:0".parse().unwrap(),
-        ServerInfo::default(),
-    );
+    let mut config = NetworkConfig::new("127.0.0.1:0".parse().unwrap(), ServerInfo::default());
     config.identity_path = directory.path().join("server_identity_key.pem");
     config.allow_unauthenticated = true;
 
@@ -296,14 +283,10 @@ async fn shutdown_stops_the_signaling_listener() {
     .unwrap();
 }
 
-
 #[tokio::test]
 async fn dropping_server_stops_the_signaling_listener() {
     let directory = tempfile::tempdir().unwrap();
-    let mut config = NetworkConfig::new(
-        "127.0.0.1:0".parse().unwrap(),
-        ServerInfo::default(),
-    );
+    let mut config = NetworkConfig::new("127.0.0.1:0".parse().unwrap(), ServerInfo::default());
     config.identity_path = directory.path().join("server_identity_key.pem");
     config.allow_unauthenticated = true;
 
@@ -326,14 +309,10 @@ async fn dropping_server_stops_the_signaling_listener() {
     .expect("dropping NetworkServer must stop its signaling listener");
 }
 
-
 #[tokio::test]
 async fn cancelling_receive_does_not_break_the_connection() {
     let directory = tempfile::tempdir().unwrap();
-    let mut config = NetworkConfig::new(
-        "127.0.0.1:0".parse().unwrap(),
-        ServerInfo::default(),
-    );
+    let mut config = NetworkConfig::new("127.0.0.1:0".parse().unwrap(), ServerInfo::default());
     config.identity_path = directory.path().join("server_identity_key.pem");
     config.transport.include_loopback_candidates = true;
     config.allow_unauthenticated = true;
@@ -358,9 +337,11 @@ async fn cancelling_receive_does_not_break_the_connection() {
         .unwrap()
         .unwrap();
 
-    assert!(tokio::time::timeout(Duration::from_millis(50), server_connection.recv())
-        .await
-        .is_err());
+    assert!(
+        tokio::time::timeout(Duration::from_millis(50), server_connection.recv())
+            .await
+            .is_err()
+    );
 
     client_connection.send(b"after-cancel").await.unwrap();
     let message = tokio::time::timeout(Duration::from_secs(5), server_connection.recv())
@@ -377,10 +358,7 @@ async fn cancelling_receive_does_not_break_the_connection() {
 #[tokio::test]
 async fn remote_disconnect_releases_connection_capacity() {
     let directory = tempfile::tempdir().unwrap();
-    let mut config = NetworkConfig::new(
-        "127.0.0.1:0".parse().unwrap(),
-        ServerInfo::default(),
-    );
+    let mut config = NetworkConfig::new("127.0.0.1:0".parse().unwrap(), ServerInfo::default());
     config.identity_path = directory.path().join("server_identity_key.pem");
     config.transport.include_loopback_candidates = true;
     config.max_connections = 1;
@@ -408,10 +386,12 @@ async fn remote_disconnect_releases_connection_capacity() {
         .unwrap();
 
     first_client_connection.close().await;
-    assert!(tokio::time::timeout(Duration::from_secs(5), first_server_connection.recv())
-        .await
-        .unwrap()
-        .is_none());
+    assert!(
+        tokio::time::timeout(Duration::from_secs(5), first_server_connection.recv())
+            .await
+            .unwrap()
+            .is_none()
+    );
     drop(first_server_connection);
 
     let second_client = NetherNetClient::new(NetherNetClientConfig {
@@ -437,14 +417,10 @@ async fn remote_disconnect_releases_connection_capacity() {
     server.shutdown().await.unwrap();
 }
 
-
 #[tokio::test]
 async fn shutdown_closes_connections_waiting_in_the_accept_queue() {
     let directory = tempfile::tempdir().unwrap();
-    let mut config = NetworkConfig::new(
-        "127.0.0.1:0".parse().unwrap(),
-        ServerInfo::default(),
-    );
+    let mut config = NetworkConfig::new("127.0.0.1:0".parse().unwrap(), ServerInfo::default());
     config.identity_path = directory.path().join("server_identity_key.pem");
     config.transport.include_loopback_candidates = true;
     config.allow_unauthenticated = true;

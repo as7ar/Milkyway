@@ -1,8 +1,8 @@
 use std::fmt;
 use std::io::{Read, Write};
 
-use flate2::{Compression, bufread::DeflateDecoder, write::DeflateEncoder};
 use super::packets::PacketCompressionAlgorithm;
+use flate2::{bufread::DeflateDecoder, write::DeflateEncoder, Compression};
 
 use super::batch::MAX_BATCH_SIZE;
 
@@ -18,7 +18,10 @@ pub enum CompressionMode {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CompressionError {
     InvalidLimit,
-    BatchTooLarge { size: usize, limit: usize },
+    BatchTooLarge {
+        size: usize,
+        limit: usize,
+    },
     EmptyFrame,
     UnsupportedAlgorithm(u8),
     AlgorithmMismatch {
@@ -26,7 +29,10 @@ pub enum CompressionError {
         received: u8,
     },
     InvalidCompressedData,
-    DecompressedBatchTooLarge { size: usize, limit: usize },
+    DecompressedBatchTooLarge {
+        size: usize,
+        limit: usize,
+    },
     TrailingCompressedData,
     CompressionFailed,
 }
@@ -62,16 +68,25 @@ impl BatchCompression {
         if !(1..=MAX_BATCH_SIZE).contains(&max_batch_size) {
             return Err(CompressionError::InvalidLimit);
         }
-        Ok(Self { mode, max_batch_size })
+        Ok(Self {
+            mode,
+            max_batch_size,
+        })
     }
 
     pub fn disabled() -> Self {
-        Self { mode: CompressionMode::Disabled, max_batch_size: MAX_BATCH_SIZE }
+        Self {
+            mode: CompressionMode::Disabled,
+            max_batch_size: MAX_BATCH_SIZE,
+        }
     }
 
     pub fn negotiated(algorithm: PacketCompressionAlgorithm, threshold: u16) -> Self {
         Self {
-            mode: CompressionMode::Negotiated { algorithm, threshold },
+            mode: CompressionMode::Negotiated {
+                algorithm,
+                threshold,
+            },
             max_batch_size: MAX_BATCH_SIZE,
         }
     }
@@ -86,7 +101,11 @@ impl BatchCompression {
 
     pub fn encode(&self, batch: &[u8]) -> Result<Vec<u8>> {
         self.check_size(batch.len())?;
-        let CompressionMode::Negotiated { algorithm, threshold } = self.mode else {
+        let CompressionMode::Negotiated {
+            algorithm,
+            threshold,
+        } = self.mode
+        else {
             return Ok(batch.to_vec());
         };
 
@@ -99,9 +118,12 @@ impl BatchCompression {
 
         let (id, compressed) = match algorithm {
             PacketCompressionAlgorithm::Zlib => (0, compress_deflate(batch)?),
-            PacketCompressionAlgorithm::Snappy => (1, snap::raw::Encoder::new()
-                .compress_vec(batch)
-                .map_err(|_| CompressionError::CompressionFailed)?),
+            PacketCompressionAlgorithm::Snappy => (
+                1,
+                snap::raw::Encoder::new()
+                    .compress_vec(batch)
+                    .map_err(|_| CompressionError::CompressionFailed)?,
+            ),
             PacketCompressionAlgorithm::None => unreachable!(),
         };
 
@@ -130,13 +152,19 @@ impl BatchCompression {
             0xff => Ok(payload.to_vec()),
             0 => {
                 if algorithm != PacketCompressionAlgorithm::Zlib {
-                    return Err(CompressionError::AlgorithmMismatch { negotiated: algorithm, received: 0 });
+                    return Err(CompressionError::AlgorithmMismatch {
+                        negotiated: algorithm,
+                        received: 0,
+                    });
                 }
                 decompress_deflate(payload, self.max_batch_size)
             }
             1 => {
                 if algorithm != PacketCompressionAlgorithm::Snappy {
-                    return Err(CompressionError::AlgorithmMismatch { negotiated: algorithm, received: 1 });
+                    return Err(CompressionError::AlgorithmMismatch {
+                        negotiated: algorithm,
+                        received: 1,
+                    });
                 }
                 decompress_snappy(payload, self.max_batch_size)
             }
@@ -145,10 +173,13 @@ impl BatchCompression {
     }
 
     fn frame(&self, id: u8, payload: &[u8]) -> Result<Vec<u8>> {
-        let capacity = payload.len().checked_add(1).ok_or(CompressionError::BatchTooLarge {
-            size: usize::MAX,
-            limit: self.max_batch_size,
-        })?;
+        let capacity = payload
+            .len()
+            .checked_add(1)
+            .ok_or(CompressionError::BatchTooLarge {
+                size: usize::MAX,
+                limit: self.max_batch_size,
+            })?;
         let mut frame = Vec::with_capacity(capacity);
         frame.push(id);
         frame.extend_from_slice(payload);
@@ -157,7 +188,10 @@ impl BatchCompression {
 
     fn check_size(&self, size: usize) -> Result<()> {
         if size > self.max_batch_size {
-            return Err(CompressionError::BatchTooLarge { size, limit: self.max_batch_size });
+            return Err(CompressionError::BatchTooLarge {
+                size,
+                limit: self.max_batch_size,
+            });
         }
         Ok(())
     }
@@ -171,8 +205,12 @@ impl Default for BatchCompression {
 
 fn compress_deflate(input: &[u8]) -> Result<Vec<u8>> {
     let mut encoder = DeflateEncoder::new(Vec::new(), Compression::fast());
-    encoder.write_all(input).map_err(|_| CompressionError::CompressionFailed)?;
-    encoder.finish().map_err(|_| CompressionError::CompressionFailed)
+    encoder
+        .write_all(input)
+        .map_err(|_| CompressionError::CompressionFailed)?;
+    encoder
+        .finish()
+        .map_err(|_| CompressionError::CompressionFailed)
 }
 
 fn decompress_deflate(input: &[u8], limit: usize) -> Result<Vec<u8>> {
@@ -181,16 +219,25 @@ fn decompress_deflate(input: &[u8], limit: usize) -> Result<Vec<u8>> {
     let mut chunk = [0u8; 8192];
 
     loop {
-        let read = decoder.read(&mut chunk).map_err(|_| CompressionError::InvalidCompressedData)?;
+        let read = decoder
+            .read(&mut chunk)
+            .map_err(|_| CompressionError::InvalidCompressedData)?;
         if read == 0 {
             break;
         }
-        let attempted = output.len().checked_add(read).ok_or(CompressionError::DecompressedBatchTooLarge {
-            size: usize::MAX,
-            limit,
-        })?;
+        let attempted =
+            output
+                .len()
+                .checked_add(read)
+                .ok_or(CompressionError::DecompressedBatchTooLarge {
+                    size: usize::MAX,
+                    limit,
+                })?;
         if attempted > limit {
-            return Err(CompressionError::DecompressedBatchTooLarge { size: attempted, limit });
+            return Err(CompressionError::DecompressedBatchTooLarge {
+                size: attempted,
+                limit,
+            });
         }
         output.extend_from_slice(&chunk[..read]);
     }
@@ -202,7 +249,8 @@ fn decompress_deflate(input: &[u8], limit: usize) -> Result<Vec<u8>> {
 }
 
 fn decompress_snappy(input: &[u8], limit: usize) -> Result<Vec<u8>> {
-    let size = snap::raw::decompress_len(input).map_err(|_| CompressionError::InvalidCompressedData)?;
+    let size =
+        snap::raw::decompress_len(input).map_err(|_| CompressionError::InvalidCompressedData)?;
     if size > limit {
         return Err(CompressionError::DecompressedBatchTooLarge { size, limit });
     }
@@ -241,7 +289,9 @@ mod tests {
     #[test]
     fn decodes_independent_raw_deflate_fixture() {
         let mut frame = vec![0];
-        frame.extend_from_slice(&[0xcb, 0x48, 0xcd, 0xc9, 0xc9, 0x57, 0x28, 0xcf, 0x2f, 0xca, 0x49, 0x01, 0x00]);
+        frame.extend_from_slice(&[
+            0xcb, 0x48, 0xcd, 0xc9, 0xc9, 0x57, 0x28, 0xcf, 0x2f, 0xca, 0x49, 0x01, 0x00,
+        ]);
         let codec = BatchCompression::negotiated(PacketCompressionAlgorithm::Zlib, 1);
         assert_eq!(codec.decode(&frame).unwrap(), b"hello world");
     }
@@ -271,7 +321,10 @@ mod tests {
     fn rejects_missing_header_unknown_and_mismatched_algorithms() {
         let zlib = BatchCompression::negotiated(PacketCompressionAlgorithm::Zlib, 1);
         assert_eq!(zlib.decode(&[]), Err(CompressionError::EmptyFrame));
-        assert_eq!(zlib.decode(&[2, 0]), Err(CompressionError::UnsupportedAlgorithm(2)));
+        assert_eq!(
+            zlib.decode(&[2, 0]),
+            Err(CompressionError::UnsupportedAlgorithm(2))
+        );
         assert_eq!(
             zlib.decode(&[1, 0]),
             Err(CompressionError::AlgorithmMismatch {
@@ -284,36 +337,61 @@ mod tests {
     #[test]
     fn rejects_malformed_and_trailing_deflate_data() {
         let codec = BatchCompression::negotiated(PacketCompressionAlgorithm::Zlib, 1);
-        assert_eq!(codec.decode(&[0, 0xff]), Err(CompressionError::InvalidCompressedData));
+        assert_eq!(
+            codec.decode(&[0, 0xff]),
+            Err(CompressionError::InvalidCompressedData)
+        );
 
-        let mut trailing = vec![0, 0xcb, 0x48, 0xcd, 0xc9, 0xc9, 0x57, 0x28, 0xcf, 0x2f, 0xca, 0x49, 0x01, 0x00, 0xaa];
-        assert_eq!(codec.decode(&trailing), Err(CompressionError::TrailingCompressedData));
+        let mut trailing = vec![
+            0, 0xcb, 0x48, 0xcd, 0xc9, 0xc9, 0x57, 0x28, 0xcf, 0x2f, 0xca, 0x49, 0x01, 0x00, 0xaa,
+        ];
+        assert_eq!(
+            codec.decode(&trailing),
+            Err(CompressionError::TrailingCompressedData)
+        );
         trailing.pop();
     }
 
     #[test]
     fn rejects_snappy_decompression_bomb_before_allocating_output() {
         let codec = BatchCompression::with_limit(
-            CompressionMode::Negotiated { algorithm: PacketCompressionAlgorithm::Snappy, threshold: 1 },
+            CompressionMode::Negotiated {
+                algorithm: PacketCompressionAlgorithm::Snappy,
+                threshold: 1,
+            },
             1024,
-        ).unwrap();
+        )
+        .unwrap();
         assert_eq!(
             codec.decode(&[1, 0x80, 0x80, 0x04]),
-            Err(CompressionError::DecompressedBatchTooLarge { size: 65_536, limit: 1024 })
+            Err(CompressionError::DecompressedBatchTooLarge {
+                size: 65_536,
+                limit: 1024
+            })
         );
     }
 
     #[test]
     fn rejects_oversized_raw_and_decompressed_batches() {
         let codec = BatchCompression::with_limit(
-            CompressionMode::Negotiated { algorithm: PacketCompressionAlgorithm::Zlib, threshold: 1 },
+            CompressionMode::Negotiated {
+                algorithm: PacketCompressionAlgorithm::Zlib,
+                threshold: 1,
+            },
             8,
-        ).unwrap();
-        assert!(matches!(codec.encode(b"more than eight"), Err(CompressionError::BatchTooLarge { .. })));
+        )
+        .unwrap();
+        assert!(matches!(
+            codec.encode(b"more than eight"),
+            Err(CompressionError::BatchTooLarge { .. })
+        ));
 
         let large = BatchCompression::negotiated(PacketCompressionAlgorithm::Zlib, 1)
             .encode(b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
             .unwrap();
-        assert!(matches!(codec.decode(&large), Err(CompressionError::DecompressedBatchTooLarge { .. })));
+        assert!(matches!(
+            codec.decode(&large),
+            Err(CompressionError::DecompressedBatchTooLarge { .. })
+        ));
     }
 }

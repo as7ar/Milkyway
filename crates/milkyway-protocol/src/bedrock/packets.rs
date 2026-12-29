@@ -1,5 +1,8 @@
 use super::binary::{CodecError, Reader, Result, Writer, DEFAULT_MAX_STRING_SIZE};
-use super::packet::{BedrockPacketCodec, LOGIN_PACKET_ID, NETWORK_SETTINGS_PACKET_ID, PLAY_STATUS_PACKET_ID, REQUEST_NETWORK_SETTINGS_PACKET_ID};
+use super::packet::{
+    BedrockPacketCodec, LOGIN_PACKET_ID, NETWORK_SETTINGS_PACKET_ID, PLAY_STATUS_PACKET_ID,
+    REQUEST_NETWORK_SETTINGS_PACKET_ID,
+};
 use super::version::ProtocolVersion;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,14 +34,21 @@ impl TryFrom<i32> for PlayStatus {
             7 => Ok(Self::LoginFailedServerFullSubClient),
             8 => Ok(Self::LoginFailedEditorMismatchEditorToVanilla),
             9 => Ok(Self::LoginFailedEditorMismatchVanillaToEditor),
-            value => Err(CodecError::UnsupportedEnumValue { type_name: "PlayStatus", value: value as u32 as u64 }),
+            value => Err(CodecError::UnsupportedEnumValue {
+                type_name: "PlayStatus",
+                value: value as u32 as u64,
+            }),
         }
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u16)]
-pub enum PacketCompressionAlgorithm { Zlib = 0, Snappy = 1, None = u16::MAX }
+pub enum PacketCompressionAlgorithm {
+    Zlib = 0,
+    Snappy = 1,
+    None = u16::MAX,
+}
 
 impl TryFrom<u16> for PacketCompressionAlgorithm {
     type Error = CodecError;
@@ -47,14 +57,21 @@ impl TryFrom<u16> for PacketCompressionAlgorithm {
             0 => Ok(Self::Zlib),
             1 => Ok(Self::Snappy),
             u16::MAX => Ok(Self::None),
-            value => Err(CodecError::UnsupportedEnumValue { type_name: "PacketCompressionAlgorithm", value: u64::from(value) }),
+            value => Err(CodecError::UnsupportedEnumValue {
+                type_name: "PacketCompressionAlgorithm",
+                value: u64::from(value),
+            }),
         }
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
-pub enum SctpRecoveryProfile { Default = 0, Fast = 1, Balanced = 2 }
+pub enum SctpRecoveryProfile {
+    Default = 0,
+    Fast = 1,
+    Balanced = 2,
+}
 
 impl TryFrom<u8> for SctpRecoveryProfile {
     type Error = CodecError;
@@ -63,7 +80,10 @@ impl TryFrom<u8> for SctpRecoveryProfile {
             0 => Ok(Self::Default),
             1 => Ok(Self::Fast),
             2 => Ok(Self::Balanced),
-            value => Err(CodecError::UnsupportedEnumValue { type_name: "SctpRecoveryProfile", value: u64::from(value) }),
+            value => Err(CodecError::UnsupportedEnumValue {
+                type_name: "SctpRecoveryProfile",
+                value: u64::from(value),
+            }),
         }
     }
 }
@@ -126,7 +146,10 @@ impl BedrockPacketCodec for LoginPacket {
         }
         let tokens = LoginTokens::decode(&reader.read_bytes(MAX_LOGIN_TOKENS_SIZE)?)?;
         ensure_consumed(reader)?;
-        Ok(Self { client_network_version, tokens })
+        Ok(Self {
+            client_network_version,
+            tokens,
+        })
     }
 }
 
@@ -176,7 +199,9 @@ impl BedrockPacketCodec for PlayStatusPacket {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct RequestNetworkSettingsPacket { pub client_network_version: i32 }
+pub struct RequestNetworkSettingsPacket {
+    pub client_network_version: i32,
+}
 
 impl BedrockPacketCodec for RequestNetworkSettingsPacket {
     const ID: u32 = REQUEST_NETWORK_SETTINGS_PACKET_ID;
@@ -186,7 +211,9 @@ impl BedrockPacketCodec for RequestNetworkSettingsPacket {
     }
     fn decode_payload(version: ProtocolVersion, reader: &mut Reader<'_>) -> Result<Self> {
         ensure_supported_version(version)?;
-        let packet = Self { client_network_version: reader.read_i32_be()? };
+        let packet = Self {
+            client_network_version: reader.read_i32_be()?,
+        };
         ensure_consumed(reader)?;
         Ok(packet)
     }
@@ -209,7 +236,10 @@ impl BedrockPacketCodec for NetworkSettingsPacket {
         ensure_supported_version(version)?;
         let has_profile = version.number() >= ProtocolVersion::V1_26_70.number();
         if has_profile != self.sctp_recovery_profile.is_some() {
-            return Err(CodecError::VersionFieldMismatch { field: "sctp_recovery_profile", protocol: version.number() });
+            return Err(CodecError::VersionFieldMismatch {
+                field: "sctp_recovery_profile",
+                protocol: version.number(),
+            });
         }
         writer.write_u16_le(self.compression_threshold)?;
         writer.write_u16_le(self.compression_algorithm as u16)?;
@@ -233,9 +263,18 @@ impl BedrockPacketCodec for NetworkSettingsPacket {
         let client_throttle_scalar = reader.read_f32_le()?;
         let sctp_recovery_profile = if version.number() >= ProtocolVersion::V1_26_70.number() {
             Some(SctpRecoveryProfile::try_from(reader.read_u8()?)?)
-        } else { None };
+        } else {
+            None
+        };
         ensure_consumed(reader)?;
-        Ok(Self { compression_threshold, compression_algorithm, client_throttle_enabled, client_throttle_threshold, client_throttle_scalar, sctp_recovery_profile })
+        Ok(Self {
+            compression_threshold,
+            compression_algorithm,
+            client_throttle_enabled,
+            client_throttle_threshold,
+            client_throttle_scalar,
+            sctp_recovery_profile,
+        })
     }
 }
 
@@ -247,7 +286,9 @@ fn ensure_supported_version(version: ProtocolVersion) -> Result<()> {
 }
 
 fn ensure_consumed(reader: &Reader<'_>) -> Result<()> {
-    if reader.remaining() != 0 { return Err(CodecError::TrailingBytes(reader.remaining())); }
+    if reader.remaining() != 0 {
+        return Err(CodecError::TrailingBytes(reader.remaining()));
+    }
     Ok(())
 }
 
@@ -265,32 +306,45 @@ mod tests {
             },
         };
         let mut writer = Writer::default();
-        packet.encode_payload(ProtocolVersion::V1_26_60, &mut writer).unwrap();
+        packet
+            .encode_payload(ProtocolVersion::V1_26_60, &mut writer)
+            .unwrap();
         assert_eq!(
             writer.as_slice(),
             &[0, 0, 0x08, 0xb1, 11, 2, 0, 0, 0, b'{', b'}', 1, 0, 0, 0, b'x']
         );
 
         let mut reader = Reader::new(writer.as_slice());
-        assert_eq!(LoginPacket::decode_payload(ProtocolVersion::V1_26_60, &mut reader).unwrap(), packet);
+        assert_eq!(
+            LoginPacket::decode_payload(ProtocolVersion::V1_26_60, &mut reader).unwrap(),
+            packet
+        );
     }
 
     #[test]
     fn login_packet_rejects_protocol_mismatch_and_oversized_token_envelope() {
         let packet = LoginPacket {
             client_network_version: 2225,
-            tokens: LoginTokens { identity: String::new(), client: String::new() },
+            tokens: LoginTokens {
+                identity: String::new(),
+                client: String::new(),
+            },
         };
         let mut writer = Writer::default();
         assert!(matches!(
             packet.encode_payload(ProtocolVersion::V1_26_70, &mut writer),
-            Err(CodecError::VersionFieldMismatch { field: "client_network_version", .. })
+            Err(CodecError::VersionFieldMismatch {
+                field: "client_network_version",
+                ..
+            })
         ));
         assert!(writer.is_empty());
 
         let mut writer = Writer::default();
         writer.write_i32_be(2225).unwrap();
-        writer.write_var_u32((MAX_LOGIN_TOKENS_SIZE + 1) as u32).unwrap();
+        writer
+            .write_var_u32((MAX_LOGIN_TOKENS_SIZE + 1) as u32)
+            .unwrap();
         let mut reader = Reader::new(writer.as_slice());
         assert!(matches!(
             LoginPacket::decode_payload(ProtocolVersion::V1_26_60, &mut reader),
@@ -301,7 +355,9 @@ mod tests {
     #[test]
     fn login_tokens_reject_oversized_little_endian_strings_and_trailing_bytes() {
         let mut writer = Writer::default();
-        writer.write_u32_le((DEFAULT_MAX_STRING_SIZE + 1) as u32).unwrap();
+        writer
+            .write_u32_le((DEFAULT_MAX_STRING_SIZE + 1) as u32)
+            .unwrap();
         let input = writer.into_inner();
         assert!(matches!(
             LoginTokens::decode(&input),
@@ -320,30 +376,47 @@ mod tests {
 
     #[test]
     fn play_status_uses_big_endian_i32_values() {
-        let packet = PlayStatusPacket { status: PlayStatus::LoginSuccess };
+        let packet = PlayStatusPacket {
+            status: PlayStatus::LoginSuccess,
+        };
         let mut writer = Writer::default();
-        packet.encode_payload(ProtocolVersion::V1_26_60, &mut writer).unwrap();
+        packet
+            .encode_payload(ProtocolVersion::V1_26_60, &mut writer)
+            .unwrap();
         assert_eq!(writer.as_slice(), &[0, 0, 0, 0]);
         let mut reader = Reader::new(&[0, 0, 0, 3]);
         assert_eq!(
             PlayStatusPacket::decode_payload(ProtocolVersion::V1_26_60, &mut reader).unwrap(),
-            PlayStatusPacket { status: PlayStatus::PlayerSpawn }
+            PlayStatusPacket {
+                status: PlayStatus::PlayerSpawn
+            }
         );
         let mut reader = Reader::new(&[0, 0, 0, 10]);
         assert!(matches!(
             PlayStatusPacket::decode_payload(ProtocolVersion::V1_26_60, &mut reader),
-            Err(CodecError::UnsupportedEnumValue { type_name: "PlayStatus", .. })
+            Err(CodecError::UnsupportedEnumValue {
+                type_name: "PlayStatus",
+                ..
+            })
         ));
     }
 
     #[test]
     fn request_network_settings_uses_big_endian_client_version() {
-        let packet = RequestNetworkSettingsPacket { client_network_version: 2259 };
+        let packet = RequestNetworkSettingsPacket {
+            client_network_version: 2259,
+        };
         let mut writer = Writer::default();
-        packet.encode_payload(ProtocolVersion::V1_26_70, &mut writer).unwrap();
+        packet
+            .encode_payload(ProtocolVersion::V1_26_70, &mut writer)
+            .unwrap();
         assert_eq!(writer.as_slice(), &[0, 0, 0x08, 0xd3]);
         let mut reader = Reader::new(writer.as_slice());
-        assert_eq!(RequestNetworkSettingsPacket::decode_payload(ProtocolVersion::V1_26_70, &mut reader).unwrap(), packet);
+        assert_eq!(
+            RequestNetworkSettingsPacket::decode_payload(ProtocolVersion::V1_26_70, &mut reader)
+                .unwrap(),
+            packet
+        );
     }
 
     #[test]
@@ -357,10 +430,14 @@ mod tests {
             sctp_recovery_profile: None,
         };
         let mut writer = Writer::default();
-        old.encode_payload(ProtocolVersion::V1_26_60, &mut writer).unwrap();
+        old.encode_payload(ProtocolVersion::V1_26_60, &mut writer)
+            .unwrap();
         assert_eq!(writer.len(), 10);
         let mut reader = Reader::new(writer.as_slice());
-        assert_eq!(NetworkSettingsPacket::decode_payload(ProtocolVersion::V1_26_60, &mut reader).unwrap(), old);
+        assert_eq!(
+            NetworkSettingsPacket::decode_payload(ProtocolVersion::V1_26_60, &mut reader).unwrap(),
+            old
+        );
 
         let new = NetworkSettingsPacket {
             compression_threshold: 512,
@@ -371,10 +448,14 @@ mod tests {
             sctp_recovery_profile: Some(SctpRecoveryProfile::Balanced),
         };
         let mut writer = Writer::default();
-        new.encode_payload(ProtocolVersion::V1_26_70, &mut writer).unwrap();
+        new.encode_payload(ProtocolVersion::V1_26_70, &mut writer)
+            .unwrap();
         assert_eq!(writer.len(), 11);
         let mut reader = Reader::new(writer.as_slice());
-        assert_eq!(NetworkSettingsPacket::decode_payload(ProtocolVersion::V1_26_70, &mut reader).unwrap(), new);
+        assert_eq!(
+            NetworkSettingsPacket::decode_payload(ProtocolVersion::V1_26_70, &mut reader).unwrap(),
+            new
+        );
     }
 
     #[test]
@@ -389,10 +470,16 @@ mod tests {
         };
         let version = ProtocolVersion(2272);
         let mut writer = Writer::default();
-        assert_eq!(packet.encode_payload(version, &mut writer), Err(CodecError::UnsupportedProtocolVersion(2272)));
+        assert_eq!(
+            packet.encode_payload(version, &mut writer),
+            Err(CodecError::UnsupportedProtocolVersion(2272))
+        );
         assert!(writer.is_empty());
         let mut reader = Reader::new(&[1, 2, 3]);
-        assert_eq!(NetworkSettingsPacket::decode_payload(version, &mut reader), Err(CodecError::UnsupportedProtocolVersion(2272)));
+        assert_eq!(
+            NetworkSettingsPacket::decode_payload(version, &mut reader),
+            Err(CodecError::UnsupportedProtocolVersion(2272))
+        );
         assert_eq!(reader.position(), 0);
     }
 
@@ -407,10 +494,19 @@ mod tests {
             sctp_recovery_profile: Some(SctpRecoveryProfile::Default),
         };
         let mut writer = Writer::default();
-        assert!(matches!(packet.encode_payload(ProtocolVersion::V1_26_60, &mut writer), Err(CodecError::VersionFieldMismatch { .. })));
+        assert!(matches!(
+            packet.encode_payload(ProtocolVersion::V1_26_60, &mut writer),
+            Err(CodecError::VersionFieldMismatch { .. })
+        ));
         assert!(writer.is_empty());
-        assert!(matches!(PacketCompressionAlgorithm::try_from(42), Err(CodecError::UnsupportedEnumValue { .. })));
+        assert!(matches!(
+            PacketCompressionAlgorithm::try_from(42),
+            Err(CodecError::UnsupportedEnumValue { .. })
+        ));
         let mut reader = Reader::new(&[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xAA]);
-        assert_eq!(NetworkSettingsPacket::decode_payload(ProtocolVersion::V1_26_60, &mut reader), Err(CodecError::TrailingBytes(1)));
+        assert_eq!(
+            NetworkSettingsPacket::decode_payload(ProtocolVersion::V1_26_60, &mut reader),
+            Err(CodecError::TrailingBytes(1))
+        );
     }
 }

@@ -22,18 +22,33 @@ pub enum CodecError {
 impl fmt::Display for CodecError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::UnexpectedEof { needed, remaining } => write!(f, "unexpected end of input: need {needed} bytes, have {remaining}"),
-            Self::LengthLimitExceeded { length, limit } => write!(f, "length {length} exceeds limit {limit}"),
+            Self::UnexpectedEof { needed, remaining } => write!(
+                f,
+                "unexpected end of input: need {needed} bytes, have {remaining}"
+            ),
+            Self::LengthLimitExceeded { length, limit } => {
+                write!(f, "length {length} exceeds limit {limit}")
+            }
             Self::LengthOverflow => f.write_str("length does not fit the target integer type"),
             Self::VarIntOverflow => f.write_str("VarInt exceeds its integer width"),
             Self::NonCanonicalVarInt => f.write_str("VarInt uses a non-canonical encoding"),
             Self::InvalidUtf8 => f.write_str("string contains invalid UTF-8"),
             Self::InvalidBoolean(value) => write!(f, "invalid boolean byte: {value}"),
-            Self::BufferLimitExceeded { attempted, limit } => write!(f, "encoded buffer size {attempted} exceeds limit {limit}"),
-            Self::UnsupportedEnumValue { type_name, value } => write!(f, "unsupported {type_name} value: {value}"),
-            Self::VersionFieldMismatch { field, protocol } => write!(f, "field {field} is incompatible with protocol {protocol}"),
-            Self::UnsupportedProtocolVersion(protocol) => write!(f, "unsupported protocol version: {protocol}"),
-            Self::TrailingBytes(length) => write!(f, "packet payload contains {length} trailing bytes"),
+            Self::BufferLimitExceeded { attempted, limit } => {
+                write!(f, "encoded buffer size {attempted} exceeds limit {limit}")
+            }
+            Self::UnsupportedEnumValue { type_name, value } => {
+                write!(f, "unsupported {type_name} value: {value}")
+            }
+            Self::VersionFieldMismatch { field, protocol } => {
+                write!(f, "field {field} is incompatible with protocol {protocol}")
+            }
+            Self::UnsupportedProtocolVersion(protocol) => {
+                write!(f, "unsupported protocol version: {protocol}")
+            }
+            Self::TrailingBytes(length) => {
+                write!(f, "packet payload contains {length} trailing bytes")
+            }
         }
     }
 }
@@ -55,25 +70,45 @@ impl<'a> Reader<'a> {
     }
 
     pub fn with_string_limit(input: &'a [u8], max_string_size: usize) -> Self {
-        Self { input, cursor: 0, max_string_size }
+        Self {
+            input,
+            cursor: 0,
+            max_string_size,
+        }
     }
 
-    pub fn position(&self) -> usize { self.cursor }
-    pub fn remaining(&self) -> usize { self.input.len() - self.cursor }
-    pub fn is_empty(&self) -> bool { self.remaining() == 0 }
+    pub fn position(&self) -> usize {
+        self.cursor
+    }
+    pub fn remaining(&self) -> usize {
+        self.input.len() - self.cursor
+    }
+    pub fn is_empty(&self) -> bool {
+        self.remaining() == 0
+    }
 
     pub fn read_slice(&mut self, length: usize) -> Result<&'a [u8]> {
-        let end = self.cursor.checked_add(length).ok_or(CodecError::LengthOverflow)?;
+        let end = self
+            .cursor
+            .checked_add(length)
+            .ok_or(CodecError::LengthOverflow)?;
         if end > self.input.len() {
-            return Err(CodecError::UnexpectedEof { needed: length, remaining: self.remaining() });
+            return Err(CodecError::UnexpectedEof {
+                needed: length,
+                remaining: self.remaining(),
+            });
         }
         let bytes = &self.input[self.cursor..end];
         self.cursor = end;
         Ok(bytes)
     }
 
-    pub fn read_u8(&mut self) -> Result<u8> { Ok(self.read_slice(1)?[0]) }
-    pub fn read_i8(&mut self) -> Result<i8> { Ok(self.read_u8()? as i8) }
+    pub fn read_u8(&mut self) -> Result<u8> {
+        Ok(self.read_slice(1)?[0])
+    }
+    pub fn read_i8(&mut self) -> Result<i8> {
+        Ok(self.read_u8()? as i8)
+    }
     pub fn read_bool(&mut self) -> Result<bool> {
         match self.read_u8()? {
             0 => Ok(false),
@@ -81,30 +116,64 @@ impl<'a> Reader<'a> {
             value => Err(CodecError::InvalidBoolean(value)),
         }
     }
-    pub fn read_u16_be(&mut self) -> Result<u16> { Ok(u16::from_be_bytes(self.read_slice(2)?.try_into().unwrap())) }
-    pub fn read_i16_be(&mut self) -> Result<i16> { Ok(i16::from_be_bytes(self.read_slice(2)?.try_into().unwrap())) }
-    pub fn read_u32_be(&mut self) -> Result<u32> { Ok(u32::from_be_bytes(self.read_slice(4)?.try_into().unwrap())) }
-    pub fn read_i32_be(&mut self) -> Result<i32> { Ok(i32::from_be_bytes(self.read_slice(4)?.try_into().unwrap())) }
-    pub fn read_u64_be(&mut self) -> Result<u64> { Ok(u64::from_be_bytes(self.read_slice(8)?.try_into().unwrap())) }
-    pub fn read_i64_be(&mut self) -> Result<i64> { Ok(i64::from_be_bytes(self.read_slice(8)?.try_into().unwrap())) }
-    pub fn read_u16_le(&mut self) -> Result<u16> { Ok(u16::from_le_bytes(self.read_slice(2)?.try_into().unwrap())) }
-    pub fn read_i16_le(&mut self) -> Result<i16> { Ok(i16::from_le_bytes(self.read_slice(2)?.try_into().unwrap())) }
-    pub fn read_u32_le(&mut self) -> Result<u32> { Ok(u32::from_le_bytes(self.read_slice(4)?.try_into().unwrap())) }
-    pub fn read_i32_le(&mut self) -> Result<i32> { Ok(i32::from_le_bytes(self.read_slice(4)?.try_into().unwrap())) }
-    pub fn read_u64_le(&mut self) -> Result<u64> { Ok(u64::from_le_bytes(self.read_slice(8)?.try_into().unwrap())) }
-    pub fn read_i64_le(&mut self) -> Result<i64> { Ok(i64::from_le_bytes(self.read_slice(8)?.try_into().unwrap())) }
-    pub fn read_f32_le(&mut self) -> Result<f32> { Ok(f32::from_bits(self.read_u32_le()?)) }
-    pub fn read_f64_le(&mut self) -> Result<f64> { Ok(f64::from_bits(self.read_u64_le()?)) }
-    pub fn read_uuid(&mut self) -> Result<[u8; 16]> { Ok(self.read_slice(16)?.try_into().unwrap()) }
+    pub fn read_u16_be(&mut self) -> Result<u16> {
+        Ok(u16::from_be_bytes(self.read_slice(2)?.try_into().unwrap()))
+    }
+    pub fn read_i16_be(&mut self) -> Result<i16> {
+        Ok(i16::from_be_bytes(self.read_slice(2)?.try_into().unwrap()))
+    }
+    pub fn read_u32_be(&mut self) -> Result<u32> {
+        Ok(u32::from_be_bytes(self.read_slice(4)?.try_into().unwrap()))
+    }
+    pub fn read_i32_be(&mut self) -> Result<i32> {
+        Ok(i32::from_be_bytes(self.read_slice(4)?.try_into().unwrap()))
+    }
+    pub fn read_u64_be(&mut self) -> Result<u64> {
+        Ok(u64::from_be_bytes(self.read_slice(8)?.try_into().unwrap()))
+    }
+    pub fn read_i64_be(&mut self) -> Result<i64> {
+        Ok(i64::from_be_bytes(self.read_slice(8)?.try_into().unwrap()))
+    }
+    pub fn read_u16_le(&mut self) -> Result<u16> {
+        Ok(u16::from_le_bytes(self.read_slice(2)?.try_into().unwrap()))
+    }
+    pub fn read_i16_le(&mut self) -> Result<i16> {
+        Ok(i16::from_le_bytes(self.read_slice(2)?.try_into().unwrap()))
+    }
+    pub fn read_u32_le(&mut self) -> Result<u32> {
+        Ok(u32::from_le_bytes(self.read_slice(4)?.try_into().unwrap()))
+    }
+    pub fn read_i32_le(&mut self) -> Result<i32> {
+        Ok(i32::from_le_bytes(self.read_slice(4)?.try_into().unwrap()))
+    }
+    pub fn read_u64_le(&mut self) -> Result<u64> {
+        Ok(u64::from_le_bytes(self.read_slice(8)?.try_into().unwrap()))
+    }
+    pub fn read_i64_le(&mut self) -> Result<i64> {
+        Ok(i64::from_le_bytes(self.read_slice(8)?.try_into().unwrap()))
+    }
+    pub fn read_f32_le(&mut self) -> Result<f32> {
+        Ok(f32::from_bits(self.read_u32_le()?))
+    }
+    pub fn read_f64_le(&mut self) -> Result<f64> {
+        Ok(f64::from_bits(self.read_u64_le()?))
+    }
+    pub fn read_uuid(&mut self) -> Result<[u8; 16]> {
+        Ok(self.read_slice(16)?.try_into().unwrap())
+    }
 
     pub fn read_var_u32(&mut self) -> Result<u32> {
         let mut value = 0u32;
         for index in 0..5 {
             let byte = self.read_u8()?;
-            if index == 4 && byte > 0x0f { return Err(CodecError::VarIntOverflow); }
+            if index == 4 && byte > 0x0f {
+                return Err(CodecError::VarIntOverflow);
+            }
             value |= u32::from(byte & 0x7f) << (index * 7);
             if byte & 0x80 == 0 {
-                if index > 0 && value < (1u32 << (index * 7)) { return Err(CodecError::NonCanonicalVarInt); }
+                if index > 0 && value < (1u32 << (index * 7)) {
+                    return Err(CodecError::NonCanonicalVarInt);
+                }
                 return Ok(value);
             }
         }
@@ -115,10 +184,14 @@ impl<'a> Reader<'a> {
         let mut value = 0u64;
         for index in 0..10 {
             let byte = self.read_u8()?;
-            if index == 9 && byte > 0x01 { return Err(CodecError::VarIntOverflow); }
+            if index == 9 && byte > 0x01 {
+                return Err(CodecError::VarIntOverflow);
+            }
             value |= u64::from(byte & 0x7f) << (index * 7);
             if byte & 0x80 == 0 {
-                if index > 0 && value < (1u64 << (index * 7)) { return Err(CodecError::NonCanonicalVarInt); }
+                if index > 0 && value < (1u64 << (index * 7)) {
+                    return Err(CodecError::NonCanonicalVarInt);
+                }
                 return Ok(value);
             }
         }
@@ -136,15 +209,25 @@ impl<'a> Reader<'a> {
     }
 
     pub fn read_bytes(&mut self, max_length: usize) -> Result<Vec<u8>> {
-        let length = usize::try_from(self.read_var_u32()?).map_err(|_| CodecError::LengthOverflow)?;
-        if length > max_length { return Err(CodecError::LengthLimitExceeded { length, limit: max_length }); }
+        let length =
+            usize::try_from(self.read_var_u32()?).map_err(|_| CodecError::LengthOverflow)?;
+        if length > max_length {
+            return Err(CodecError::LengthLimitExceeded {
+                length,
+                limit: max_length,
+            });
+        }
         Ok(self.read_slice(length)?.to_vec())
     }
 
     pub fn read_string(&mut self) -> Result<String> {
-        let length = usize::try_from(self.read_var_u32()?).map_err(|_| CodecError::LengthOverflow)?;
+        let length =
+            usize::try_from(self.read_var_u32()?).map_err(|_| CodecError::LengthOverflow)?;
         if length > self.max_string_size {
-            return Err(CodecError::LengthLimitExceeded { length, limit: self.max_string_size });
+            return Err(CodecError::LengthLimitExceeded {
+                length,
+                limit: self.max_string_size,
+            });
         }
         let bytes = self.read_slice(length)?;
         String::from_utf8(bytes.to_vec()).map_err(|_| CodecError::InvalidUtf8)
@@ -159,26 +242,53 @@ pub struct Writer {
 }
 
 impl Default for Writer {
-    fn default() -> Self { Self::new(DEFAULT_MAX_BUFFER_SIZE) }
+    fn default() -> Self {
+        Self::new(DEFAULT_MAX_BUFFER_SIZE)
+    }
 }
 
 impl Writer {
     pub fn new(limit: usize) -> Self {
-        Self { output: Vec::new(), limit, max_string_size: DEFAULT_MAX_STRING_SIZE }
+        Self {
+            output: Vec::new(),
+            limit,
+            max_string_size: DEFAULT_MAX_STRING_SIZE,
+        }
     }
 
     pub fn with_string_limit(limit: usize, max_string_size: usize) -> Self {
-        Self { output: Vec::new(), limit, max_string_size }
+        Self {
+            output: Vec::new(),
+            limit,
+            max_string_size,
+        }
     }
 
-    pub fn len(&self) -> usize { self.output.len() }
-    pub fn is_empty(&self) -> bool { self.output.is_empty() }
-    pub fn as_slice(&self) -> &[u8] { &self.output }
-    pub fn into_inner(self) -> Vec<u8> { self.output }
+    pub fn len(&self) -> usize {
+        self.output.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.output.is_empty()
+    }
+    pub fn as_slice(&self) -> &[u8] {
+        &self.output
+    }
+    pub fn into_inner(self) -> Vec<u8> {
+        self.output
+    }
 
     fn reserve_write(&mut self, length: usize) -> Result<()> {
-        let attempted = self.output.len().checked_add(length).ok_or(CodecError::LengthOverflow)?;
-        if attempted > self.limit { return Err(CodecError::BufferLimitExceeded { attempted, limit: self.limit }); }
+        let attempted = self
+            .output
+            .len()
+            .checked_add(length)
+            .ok_or(CodecError::LengthOverflow)?;
+        if attempted > self.limit {
+            return Err(CodecError::BufferLimitExceeded {
+                attempted,
+                limit: self.limit,
+            });
+        }
         self.output.reserve(length);
         Ok(())
     }
@@ -188,29 +298,69 @@ impl Writer {
         self.output.extend_from_slice(bytes);
         Ok(())
     }
-    pub fn write_u8(&mut self, value: u8) -> Result<()> { self.write_slice(&[value]) }
-    pub fn write_i8(&mut self, value: i8) -> Result<()> { self.write_u8(value as u8) }
-    pub fn write_bool(&mut self, value: bool) -> Result<()> { self.write_u8(u8::from(value)) }
-    pub fn write_u16_be(&mut self, value: u16) -> Result<()> { self.write_slice(&value.to_be_bytes()) }
-    pub fn write_i16_be(&mut self, value: i16) -> Result<()> { self.write_slice(&value.to_be_bytes()) }
-    pub fn write_u32_be(&mut self, value: u32) -> Result<()> { self.write_slice(&value.to_be_bytes()) }
-    pub fn write_i32_be(&mut self, value: i32) -> Result<()> { self.write_slice(&value.to_be_bytes()) }
-    pub fn write_u64_be(&mut self, value: u64) -> Result<()> { self.write_slice(&value.to_be_bytes()) }
-    pub fn write_i64_be(&mut self, value: i64) -> Result<()> { self.write_slice(&value.to_be_bytes()) }
-    pub fn write_u16_le(&mut self, value: u16) -> Result<()> { self.write_slice(&value.to_le_bytes()) }
-    pub fn write_i16_le(&mut self, value: i16) -> Result<()> { self.write_slice(&value.to_le_bytes()) }
-    pub fn write_u32_le(&mut self, value: u32) -> Result<()> { self.write_slice(&value.to_le_bytes()) }
-    pub fn write_i32_le(&mut self, value: i32) -> Result<()> { self.write_slice(&value.to_le_bytes()) }
-    pub fn write_u64_le(&mut self, value: u64) -> Result<()> { self.write_slice(&value.to_le_bytes()) }
-    pub fn write_i64_le(&mut self, value: i64) -> Result<()> { self.write_slice(&value.to_le_bytes()) }
-    pub fn write_f32_le(&mut self, value: f32) -> Result<()> { self.write_u32_le(value.to_bits()) }
-    pub fn write_f64_le(&mut self, value: f64) -> Result<()> { self.write_u64_le(value.to_bits()) }
-    pub fn write_uuid(&mut self, value: &[u8; 16]) -> Result<()> { self.write_slice(value) }
+    pub fn write_u8(&mut self, value: u8) -> Result<()> {
+        self.write_slice(&[value])
+    }
+    pub fn write_i8(&mut self, value: i8) -> Result<()> {
+        self.write_u8(value as u8)
+    }
+    pub fn write_bool(&mut self, value: bool) -> Result<()> {
+        self.write_u8(u8::from(value))
+    }
+    pub fn write_u16_be(&mut self, value: u16) -> Result<()> {
+        self.write_slice(&value.to_be_bytes())
+    }
+    pub fn write_i16_be(&mut self, value: i16) -> Result<()> {
+        self.write_slice(&value.to_be_bytes())
+    }
+    pub fn write_u32_be(&mut self, value: u32) -> Result<()> {
+        self.write_slice(&value.to_be_bytes())
+    }
+    pub fn write_i32_be(&mut self, value: i32) -> Result<()> {
+        self.write_slice(&value.to_be_bytes())
+    }
+    pub fn write_u64_be(&mut self, value: u64) -> Result<()> {
+        self.write_slice(&value.to_be_bytes())
+    }
+    pub fn write_i64_be(&mut self, value: i64) -> Result<()> {
+        self.write_slice(&value.to_be_bytes())
+    }
+    pub fn write_u16_le(&mut self, value: u16) -> Result<()> {
+        self.write_slice(&value.to_le_bytes())
+    }
+    pub fn write_i16_le(&mut self, value: i16) -> Result<()> {
+        self.write_slice(&value.to_le_bytes())
+    }
+    pub fn write_u32_le(&mut self, value: u32) -> Result<()> {
+        self.write_slice(&value.to_le_bytes())
+    }
+    pub fn write_i32_le(&mut self, value: i32) -> Result<()> {
+        self.write_slice(&value.to_le_bytes())
+    }
+    pub fn write_u64_le(&mut self, value: u64) -> Result<()> {
+        self.write_slice(&value.to_le_bytes())
+    }
+    pub fn write_i64_le(&mut self, value: i64) -> Result<()> {
+        self.write_slice(&value.to_le_bytes())
+    }
+    pub fn write_f32_le(&mut self, value: f32) -> Result<()> {
+        self.write_u32_le(value.to_bits())
+    }
+    pub fn write_f64_le(&mut self, value: f64) -> Result<()> {
+        self.write_u64_le(value.to_bits())
+    }
+    pub fn write_uuid(&mut self, value: &[u8; 16]) -> Result<()> {
+        self.write_slice(value)
+    }
 
     pub fn write_var_u32(&mut self, mut value: u32) -> Result<()> {
         let mut bytes = [0u8; 5];
         let mut length = 0;
-        while value >= 0x80 { bytes[length] = (value as u8) | 0x80; value >>= 7; length += 1; }
+        while value >= 0x80 {
+            bytes[length] = (value as u8) | 0x80;
+            value >>= 7;
+            length += 1;
+        }
         bytes[length] = value as u8;
         self.write_slice(&bytes[..=length])
     }
@@ -218,7 +368,11 @@ impl Writer {
     pub fn write_var_u64(&mut self, mut value: u64) -> Result<()> {
         let mut bytes = [0u8; 10];
         let mut length = 0;
-        while value >= 0x80 { bytes[length] = (value as u8) | 0x80; value >>= 7; length += 1; }
+        while value >= 0x80 {
+            bytes[length] = (value as u8) | 0x80;
+            value >>= 7;
+            length += 1;
+        }
         bytes[length] = value as u8;
         self.write_slice(&bytes[..=length])
     }
@@ -232,7 +386,9 @@ impl Writer {
     }
 
     pub fn write_bytes(&mut self, bytes: &[u8]) -> Result<()> {
-        if bytes.len() > u32::MAX as usize { return Err(CodecError::LengthOverflow); }
+        if bytes.len() > u32::MAX as usize {
+            return Err(CodecError::LengthOverflow);
+        }
 
         let mut prefix = [0u8; 5];
         let mut value = bytes.len() as u32;
@@ -245,7 +401,9 @@ impl Writer {
         prefix[prefix_len] = value as u8;
         prefix_len += 1;
 
-        let total = prefix_len.checked_add(bytes.len()).ok_or(CodecError::LengthOverflow)?;
+        let total = prefix_len
+            .checked_add(bytes.len())
+            .ok_or(CodecError::LengthOverflow)?;
         self.reserve_write(total)?;
         self.output.extend_from_slice(&prefix[..prefix_len]);
         self.output.extend_from_slice(bytes);
@@ -254,7 +412,10 @@ impl Writer {
 
     pub fn write_string(&mut self, value: &str) -> Result<()> {
         if value.len() > self.max_string_size {
-            return Err(CodecError::LengthLimitExceeded { length: value.len(), limit: self.max_string_size });
+            return Err(CodecError::LengthLimitExceeded {
+                length: value.len(),
+                limit: self.max_string_size,
+            });
         }
         self.write_bytes(value.as_bytes())
     }
@@ -309,16 +470,32 @@ mod tests {
         let i64_values = [i64::MIN, -123456789, -1, 0, 1, 123456789, i64::MAX];
 
         let mut writer = Writer::default();
-        for value in u32_values { writer.write_var_u32(value).unwrap(); }
-        for value in u64_values { writer.write_var_u64(value).unwrap(); }
-        for value in i32_values { writer.write_var_i32(value).unwrap(); }
-        for value in i64_values { writer.write_var_i64(value).unwrap(); }
+        for value in u32_values {
+            writer.write_var_u32(value).unwrap();
+        }
+        for value in u64_values {
+            writer.write_var_u64(value).unwrap();
+        }
+        for value in i32_values {
+            writer.write_var_i32(value).unwrap();
+        }
+        for value in i64_values {
+            writer.write_var_i64(value).unwrap();
+        }
 
         let mut reader = Reader::new(writer.as_slice());
-        for value in u32_values { assert_eq!(reader.read_var_u32().unwrap(), value); }
-        for value in u64_values { assert_eq!(reader.read_var_u64().unwrap(), value); }
-        for value in i32_values { assert_eq!(reader.read_var_i32().unwrap(), value); }
-        for value in i64_values { assert_eq!(reader.read_var_i64().unwrap(), value); }
+        for value in u32_values {
+            assert_eq!(reader.read_var_u32().unwrap(), value);
+        }
+        for value in u64_values {
+            assert_eq!(reader.read_var_u64().unwrap(), value);
+        }
+        for value in i32_values {
+            assert_eq!(reader.read_var_i32().unwrap(), value);
+        }
+        for value in i64_values {
+            assert_eq!(reader.read_var_i64().unwrap(), value);
+        }
         assert!(reader.is_empty());
     }
 
@@ -336,16 +513,40 @@ mod tests {
 
     #[test]
     fn rejects_truncated_and_non_canonical_varints() {
-        assert_eq!(Reader::new(&[0x80]).read_var_u32(), Err(CodecError::UnexpectedEof { needed: 1, remaining: 0 }));
-        assert_eq!(Reader::new(&[0x80, 0x00]).read_var_u32(), Err(CodecError::NonCanonicalVarInt));
-        assert_eq!(Reader::new(&[0xFF, 0xFF, 0xFF, 0xFF, 0x10]).read_var_u32(), Err(CodecError::VarIntOverflow));
+        assert_eq!(
+            Reader::new(&[0x80]).read_var_u32(),
+            Err(CodecError::UnexpectedEof {
+                needed: 1,
+                remaining: 0
+            })
+        );
+        assert_eq!(
+            Reader::new(&[0x80, 0x00]).read_var_u32(),
+            Err(CodecError::NonCanonicalVarInt)
+        );
+        assert_eq!(
+            Reader::new(&[0xFF, 0xFF, 0xFF, 0xFF, 0x10]).read_var_u32(),
+            Err(CodecError::VarIntOverflow)
+        );
     }
 
     #[test]
     fn rejects_invalid_bool_utf8_and_oversized_lengths() {
-        assert_eq!(Reader::new(&[2]).read_bool(), Err(CodecError::InvalidBoolean(2)));
-        assert_eq!(Reader::new(&[2, 0xC3, 0x28]).read_string(), Err(CodecError::InvalidUtf8));
-        assert_eq!(Reader::new(&[5, 1, 2, 3, 4, 5]).read_bytes(4), Err(CodecError::LengthLimitExceeded { length: 5, limit: 4 }));
+        assert_eq!(
+            Reader::new(&[2]).read_bool(),
+            Err(CodecError::InvalidBoolean(2))
+        );
+        assert_eq!(
+            Reader::new(&[2, 0xC3, 0x28]).read_string(),
+            Err(CodecError::InvalidUtf8)
+        );
+        assert_eq!(
+            Reader::new(&[5, 1, 2, 3, 4, 5]).read_bytes(4),
+            Err(CodecError::LengthLimitExceeded {
+                length: 5,
+                limit: 4
+            })
+        );
     }
 
     #[test]
@@ -354,7 +555,10 @@ mod tests {
         writer.write_u8(0xAA).unwrap();
         assert_eq!(
             writer.write_bytes(&[1, 2, 3]),
-            Err(CodecError::BufferLimitExceeded { attempted: 5, limit: 3 })
+            Err(CodecError::BufferLimitExceeded {
+                attempted: 5,
+                limit: 3
+            })
         );
         assert_eq!(writer.as_slice(), &[0xAA]);
     }
@@ -363,7 +567,13 @@ mod tests {
     fn writer_enforces_buffer_limit_without_partial_write() {
         let mut writer = Writer::new(2);
         writer.write_u16_le(0x1234).unwrap();
-        assert_eq!(writer.write_u8(1), Err(CodecError::BufferLimitExceeded { attempted: 3, limit: 2 }));
+        assert_eq!(
+            writer.write_u8(1),
+            Err(CodecError::BufferLimitExceeded {
+                attempted: 3,
+                limit: 2
+            })
+        );
         assert_eq!(writer.as_slice(), &[0x34, 0x12]);
     }
 }
