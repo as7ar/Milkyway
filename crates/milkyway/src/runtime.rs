@@ -875,7 +875,82 @@ async fn run_login_exchange(
     )
     .await?;
     tracing::info!("Bedrock player entered the initial world session");
-    Ok(())
+    run_play_session(connection, config, shutdown, version, &compression).await
+}
+
+async fn run_play_session(
+    connection: &NetworkConnection,
+    config: &SessionConfig,
+    shutdown: &mut watch::Receiver<bool>,
+    version: ProtocolVersion,
+    compression: &BatchCompression,
+) -> Result<()> {
+    loop {
+        let Some(message) = receive_message_or_disconnect(
+            connection,
+            shutdown,
+            config.idle_timeout,
+            version,
+            Some(compression),
+            "Timed out while waiting for player input.",
+        )
+        .await?
+        else {
+            return Ok(());
+        };
+
+        if message.channel != Channel::Reliable {
+            send_disconnect(
+                connection,
+                version,
+                49,
+                "Expected gameplay input on the reliable channel.",
+                Some(compression),
+            )
+            .await?;
+            return Ok(());
+        }
+
+        let decompressed = match compression.decode(&message.payload) {
+            Ok(batch) => batch,
+            Err(_) => {
+                send_disconnect(
+                    connection,
+                    version,
+                    49,
+                    "Invalid compressed gameplay packet.",
+                    Some(compression),
+                )
+                .await?;
+                return Ok(());
+            }
+        };
+        let batch = match BedrockBatch::decode(&decompressed) {
+            Ok(batch) => batch,
+            Err(_) => {
+                send_disconnect(
+                    connection,
+                    version,
+                    49,
+                    "Invalid gameplay packet batch.",
+                    Some(compression),
+                )
+                .await?;
+                return Ok(());
+            }
+        };
+
+        for packet in batch.packets() {
+            match packet.id {
+                144 => {
+                    // Protocol 2259 uses the versioned Cereal schema for
+                    // PlayerAuthInput; do not parse it with the legacy layout.
+                }
+                5 => return Ok(()),
+                _ => {}
+            }
+        }
+    }
 }
 
 fn is_mojang_identity_domain(domain: &str) -> bool {
