@@ -223,6 +223,19 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn serializes_generated_spawn_chunk_for_bedrock() {
+        let world = game_world();
+        let packet = world.spawn_chunk_packet().await.unwrap();
+
+        assert_eq!(packet.chunk_x, 0);
+        assert_eq!(packet.chunk_z, 0);
+        assert_eq!(packet.dimension, 0);
+        assert_eq!(packet.sub_chunk_count, 4);
+        assert!(packet.client_biome_update);
+        assert!(!packet.serialized_chunk_data.is_empty());
+    }
+
+    #[tokio::test]
     async fn rejects_duplicate_player_and_unknown_removal() {
         let world = game_world();
         world.spawn_player("xuid-1").await.unwrap();
