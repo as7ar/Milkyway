@@ -14,9 +14,10 @@ use milkyway_protocol::bedrock::{
     PacketCompressionAlgorithm, PlayStatus, PlayStatusPacket, ProtocolVersion, Reader,
     RequestNetworkSettingsPacket, ResourcePackClientResponse, ResourcePackClientResponsePacket,
     ResourcePackStackPacket, ResourcePacksInfoPacket, SctpRecoveryProfile,
-    ServerToClientHandshakePacket, Writer,
+    ServerToClientHandshakePacket, StartGamePacket, LevelSettings, SpawnPosition, LevelChunkPacket, Writer,
 };
-use crate::{PlayerSession, PlayerSessionRegistry, SessionError};
+use milkyway_world::{BlockPos, Dimension, WorldSettings};
+use crate::{GameWorld, GameWorldError, PlayerSession, PlayerSessionRegistry, SessionError};
 use tokio::sync::watch;
 use tokio::task::{JoinError, JoinSet};
 use tokio::time::timeout;
@@ -41,6 +42,10 @@ pub enum ServerError {
     Task(#[from] JoinError),
     #[error(transparent)]
     Session(#[from] SessionError),
+    #[error(transparent)]
+    GameWorld(#[from] GameWorldError),
+    #[error("player entity ID cannot be represented in the StartGame packet")]
+    PlayerEntityIdOutOfRange,
     #[error("invalid server configuration: {0}")]
     InvalidConfiguration(&'static str),
     #[error("session timed out while waiting for a packet")]
@@ -90,6 +95,7 @@ pub struct ServerRuntime {
     auth_verifier: Option<Arc<dyn TokenVerifier>>,
     handshake_signer: Arc<BedrockHandshakeSigner>,
     player_sessions: PlayerSessionRegistry,
+    game_world: Arc<GameWorld>,
 }
 
 impl ServerRuntime {
@@ -136,6 +142,13 @@ impl ServerRuntime {
             None => (None, None),
         };
         let player_sessions = PlayerSessionRegistry::new(1024)?;
+        let game_world = Arc::new(GameWorld::new(WorldSettings {
+            name: "MilkyWay".to_owned(),
+            seed: 0,
+            dimension: Dimension::Overworld,
+            spawn: BlockPos::new(0, 64, 0),
+            max_loaded_chunks: 4096,
+        })?);
         Ok(Self {
             network,
             config,
@@ -144,6 +157,7 @@ impl ServerRuntime {
             auth_verifier,
             handshake_signer,
             player_sessions,
+            game_world,
         })
     }
 
@@ -161,6 +175,7 @@ impl ServerRuntime {
             auth_verifier: self.auth_verifier.clone(),
             handshake_signer: self.handshake_signer.clone(),
             player_sessions: self.player_sessions.clone(),
+            game_world: self.game_world.clone(),
         };
 
         if *shutdown.borrow() {
@@ -242,6 +257,7 @@ struct SessionConfig {
     auth_verifier: Option<std::sync::Arc<dyn TokenVerifier>>,
     handshake_signer: Arc<BedrockHandshakeSigner>,
     player_sessions: PlayerSessionRegistry,
+    game_world: Arc<GameWorld>,
 }
 
 async fn handle_connection(
@@ -253,7 +269,11 @@ async fn handle_connection(
     tracing::debug!(network_id = %network_id, "starting Bedrock protocol session");
 
     let result = run_login_exchange(&connection, &config, &mut shutdown).await;
-    config.player_sessions.remove_connection(&network_id).await;
+    if let Some(session) = config.player_sessions.remove_connection(&network_id).await {
+        if let Err(error) = config.game_world.remove_player(session.xuid()).await {
+            tracing::debug!(%error, "player entity cleanup skipped");
+        }
+    }
     if let Err(error) = &result {
         tracing::warn!(network_id = %network_id, %error, "Bedrock protocol session ended with an error");
     }
@@ -792,14 +812,64 @@ async fn run_login_exchange(
         return Ok(());
     }
 
-    send_disconnect(
+    let entity_id = match config.game_world.spawn_player(&authenticated.xuid).await {
+        Ok(entity_id) => entity_id,
+        Err(error) => {
+            send_disconnect(
+                connection,
+                version,
+                46,
+                "The server could not create the player entity.",
+                Some(&compression),
+            )
+            .await?;
+            return Err(error.into());
+        }
+    };
+    let player = config
+        .game_world
+        .player_entity(&authenticated.xuid)
+        .await
+        .ok_or(GameWorldError::PlayerNotSpawned(authenticated.xuid.clone()))?;
+    let entity_unique_id = i64::try_from(entity_id.0)
+        .map_err(|_| ServerError::PlayerEntityIdOutOfRange)?;
+    let position = player.transform().position;
+    let settings = config.game_world.world().settings();
+    let dimension_id = match settings.dimension {
+        Dimension::Overworld => 0,
+        Dimension::Nether => 1,
+        Dimension::End => 2,
+    };
+    let mut start_game = StartGamePacket::default();
+    start_game.entity_unique_id = entity_unique_id;
+    start_game.entity_runtime_id = player.runtime_id().0;
+    start_game.position = [position.x, position.y, position.z];
+    start_game.settings = LevelSettings {
+        dimension: dimension_id,
+        default_spawn: SpawnPosition {
+            x: settings.spawn.x,
+            y: settings.spawn.y,
+            z: settings.spawn.z,
+        },
+        ..LevelSettings::default()
+    };
+    start_game.level_name = settings.name.clone();
+    start_game.server_version = version.game_version().to_owned();
+    send_packet(connection, &start_game, version, Some(&compression)).await?;
+
+    let chunk_packet = config.game_world.spawn_chunk_packet().await?;
+    send_packet(connection, &chunk_packet, version, Some(&compression)).await?;
+
+    send_packet(
         connection,
+        &PlayStatusPacket {
+            status: PlayStatus::PlayerSpawn,
+        },
         version,
-        46,
-        "Authentication and resource pack negotiation succeeded, but world initialization is not implemented yet.",
         Some(&compression),
     )
     .await?;
+    tracing::info!("Bedrock player entered the initial world session");
     Ok(())
 }
 
