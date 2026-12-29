@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/milkyway", "crates/milkyway-api", "crates/milkyway-auth", "crates/milkyway-entity", "crates/milkyway-ffi", "crates/milkyway-network", "crates/milkyway-protocol", "crates/milkyway-scheduler", "crates/milkyway-world"]
+members = ["crates/milkyway", "crates/milkyway-api", "crates/milkyway-auth", "crates/milkyway-entity", "crates/milkyway-network", "crates/milkyway-protocol", "crates/milkyway-scheduler", "crates/milkyway-world"]
 
 [workspace.package]
 version = "0.1.0"

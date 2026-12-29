@@ -2,22 +2,23 @@
 
 [![CI](https://github.com/as7ar/Milkyway/actions/workflows/ci.yml/badge.svg)](https://github.com/as7ar/Milkyway/actions/workflows/ci.yml)
 
-MilkyWay is an independent Minecraft: Bedrock Edition server project.
+MilkyWay is an independent Minecraft: Bedrock Edition server. It is a server application, not an embeddable server framework. The Rust executable owns the process, configuration, startup, runtime, and shutdown. Kotlin is reserved for the public plugin API; plugins are loaded by the server and do not start or stop it.
 
-The server engine and protocol implementation are written in Rust. The public extension API is written in Kotlin. Java is used only where JVM interoperability requires it.
+The server engine and protocol implementation are written in Rust. The public extension API is Kotlin-first and remains JVM-compatible with Java.
 
 ## Project structure
 
 - `crates/`: Rust workspace
-  - `milkyway`: server engine and lifecycle
+  - `milkyway`: server engine and executable
   - `milkyway-network`: NetherNet transport adapter
-  - `milkyway-ffi`: C ABI used by the JVM API
   - `milkyway-protocol`: Bedrock packet types and wire codecs
   - `milkyway-world`: world model
   - `milkyway-entity`: entity model
   - `milkyway-scheduler`: tick scheduling
   - `milkyway-api`: shared engine API types
-- `modules/milkyway-api/`: public Kotlin API and native bootstrap
+- `modules/milkyway-api/`: public Kotlin plugin API (implementation is tracked in M6)
+- `modules/milkyway-runtime/`: JVM-side plugin runtime/loader work
+- `modules/milkyway-plugin/`: plugin development module
 
 ## Requirements
 
@@ -27,40 +28,51 @@ The server engine and protocol implementation are written in Rust. The public ex
 
 ## Build
 
+Build the server:
+
+```sh
+cargo build --release -p milkyway
+```
+
+Build the Kotlin API module:
+
 ```sh
 ./gradlew :modules:milkyway-api:build
 ```
 
-Applications using the Kotlin API must enable native access when starting the JVM:
+## Run the server
+
+Start with the default bind address and identity key path:
 
 ```sh
-java --enable-native-access=ALL-UNNAMED ...
+cargo run --release -p milkyway
 ```
+
+Options:
+
+- `--bind <IP:PORT>`: signaling bind address (default: `0.0.0.0:19132`)
+- `--identity <PATH>`: server identity PEM path (default: `data/nethernet/server_identity_key.pem`)
+- `--allow-unauthenticated`: disable transport identity verification for local testing only
+- `--help`: print usage
+
+For local transport testing:
+
+```sh
+cargo run -p milkyway -- --bind 127.0.0.1:19132 --allow-unauthenticated
+```
+
+Unauthenticated mode is intentionally opt-in and must never be exposed on a public interface. It bypasses transport identity verification; it does not enable player login. The server handles Ctrl+C and performs its bounded runtime shutdown.
 
 ## Networking and protocol status
 
 Modern Bedrock clients use NetherNet, a WebRTC-based transport. milkyway-network wraps the pinned MCBRS-NetherNet implementation and provides HTTP signaling, peer connections, bounded connection queues, connection caps, and shutdown handling. Client identity verification is fail-closed. Production mode loads the official Mojang OpenID metadata and RSA JWKS, verifies RS256 GameServerTokens, and refreshes signing keys in the background.
 
-milkyway-protocol currently has wire-codec coverage for Bedrock 1.26.60 (protocol 2225) and 1.26.70 (protocol 2259). It includes versioned network settings, bounded batch compression, login token framing, handshake and disconnect packet codecs. The async server runtime accepts concurrent sessions, negotiates NetworkSettings, and parses Login. NetherNet signaling identity is verified in production mode; Login-token binding, client-data JWT validation, and the Bedrock handshake remain in M4. The Kotlin API starts and stops this runtime through FassionFruit-generated FFM bindings.
+milkyway-protocol currently has wire-codec coverage for Bedrock 1.26.60 (protocol 2225) and 1.26.70 (protocol 2259). It includes versioned network settings, bounded batch compression, login token framing, handshake and disconnect packet codecs. The async Rust server runtime accepts concurrent sessions, negotiates NetworkSettings, parses Login, validates the login identity and client-data JWT, and performs the handshake exchange in integration tests. Retail-client encryption and full player-session entry remain unverified.
 
-For local transport testing only:
-
-```kotlin
-MilkyWay.start(
-    ServerConfig(
-        allowUnauthenticated = true,
-        bindAddress = "127.0.0.1:19132"
-    )
-)
-```
-
-allowUnauthenticated bypasses transport identity verification; it does not enable player login. Login is still rejected until M4. Never enable this on a public interface. The default server identity key is stored at data/nethernet/server_identity_key.pem and can be relocated with ServerConfig.identityPath.
-
-This is protocol codec and pre-auth runtime coverage, not a claim that a retail client can complete login yet. See docs/protocol-support.md and ROADMAP.md.
+This is protocol codec and pre-auth/authentication integration coverage, not a claim that a retail client can complete login and enter a world yet. See docs/protocol-support.md and ROADMAP.md.
 
 ## References
 
 - [Pumpkin](https://github.com/pumpkin-mc/pumpkin): Rust server architecture and Bedrock networking separation.
-- [PowerNukkitX](https://github.com/PowerNukkitX/PowerNukkitX): Bedrock protocol, gameplay, and plugin API design.
-- [FassionFruit](https://github.com/FassionFruit/fruit): Java FFM bindings and native auto-binding.
+- [PowerNukkitX](https://github.com/PowerNukkitX/PowerNukkitX): Bedrock protocol and plugin API design.
 - [Bedrock protocol documentation](https://wiki.bedrock.dev/): Bedrock packet and transport documentation.

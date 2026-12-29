@@ -31,7 +31,7 @@ jobs:
           retention-days: 1
 
   kotlin-api:
-    name: Kotlin API and native bindings
+    name: Kotlin plugin API
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -40,6 +40,5 @@ jobs:
           distribution: temurin
           java-version: '25'
       - uses: gradle/actions/setup-gradle@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - name: Build Kotlin API and generate native bindings
+      - name: Build Kotlin plugin API
         run: ./gradlew :modules:milkyway-api:build

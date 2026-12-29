@@ -11,7 +11,7 @@ This document is the source of truth for implementation order, scope, and milest
 - Implement the current Bedrock networking stack used by the target client versions. The current architecture targets **NetherNet over WebRTC**, not a new RakNet implementation. Revisit this only when compatibility research proves a version-specific transport change is required.
 - Keep networking, protocol, gameplay, and public API concerns separated.
 - Rust owns the server runtime and game implementation. Kotlin owns the public extension API. Use Java only where JVM interoperability requires it.
-- Prefer FassionFruit FFM auto-binding for the Rust/JVM boundary; do not add a parallel hand-maintained binding system.
+- The Rust server executable owns process startup, configuration, runtime, and shutdown. The Kotlin plugin API must never expose server bootstrap or embed the server engine.
 - Verify protocol behavior against authoritative documentation and working implementations. Avoid guessing packet layouts or authentication flows.
 - Build vertical slices that can be tested end-to-end. Do not count empty modules, placeholder methods, or untested scaffolding as completed work.
 - Keep resource limits, malformed-input handling, cancellation, and shutdown behavior explicit.
@@ -23,11 +23,10 @@ This document is the source of truth for implementation order, scope, and milest
 
 - [x] Rust Cargo workspace exists under crates/.
 - [x] Kotlin Gradle module exists under modules/milkyway-api/.
-- [x] Rust FFI exports server start, stop, and running-state functions.
-- [x] FassionFruit is configured to build/package the native library and generate JVM bindings.
+- [x] The Rust server crate provides an executable entry point with CLI configuration and graceful Ctrl+C shutdown.
 - [x] Initial Bedrock batch codec exists.
 - [x] NetherNet framing prototype reviewed and superseded by the selected transport's framing and reassembly implementation; no duplicate framing layer is used.
-- [ ] The server runtime owns a real network transport and active connection lifecycle.
+- [x] The server runtime owns a real network transport and active connection lifecycle.
 - [ ] A Bedrock client can complete the full connection and login flow.
 - [ ] A client can enter a world and perform basic gameplay.
 
@@ -41,16 +40,14 @@ The initial in-house NetherNet framing prototype has been removed from the proto
 
 - [x] Establish Rust workspace and crate boundaries.
 - [x] Establish Kotlin API Gradle module.
-- [x] Establish Rust C ABI and FFM auto-binding pipeline.
-- [x] Add initial server lifecycle API.
-- [x] Define shared error and result conventions across engine, FFI, and Kotlin; document the stable C ABI status codes.
+- [x] Add the Rust server executable with CLI configuration and graceful Ctrl+C shutdown.
 - [x] Define typed server configuration defaults and validate runtime timeouts, connection limits, and authentication mode before accepting traffic.
 - [x] Add CI checks for formatting, linting, Rust tests, and Gradle build.
 
 **Acceptance criteria**
-- A clean checkout builds with the documented toolchain.
-- Rust tests and the Kotlin/FFM build pass in CI.
-- Native startup/shutdown failures are reported without panics crossing the FFI boundary.
+- A clean checkout builds the Rust server executable and Kotlin API module.
+- Rust tests and the Kotlin API build pass in CI.
+- Startup failures are reported to stderr and shutdown completes within the runtime's configured grace period.
 
 ### M1 — NetherNet transport
 
@@ -110,7 +107,7 @@ Compression framing is disabled before negotiation. After `NetworkSettings`, eac
 **Status: Complete (pre-authentication transport and session runtime; authentication is M4)**
 
 - [x] Integrate milkyway-network into the async server runtime.
-- [x] Add listener configuration and FFI/Kotlin startup and shutdown controls.
+- [x] Add listener configuration and Rust executable startup/shutdown controls.
 - [x] Track transport, NetworkSettings, Login-pending, and disconnect transitions per connection.
 - [x] Enforce connection caps, bounded incoming queues, login/idle deadlines, and per-session task ownership.
 - [x] Add structured connection lifecycle logging without exposing tokens.
@@ -120,7 +117,7 @@ Compression framing is disabled before negotiation. After `NetworkSettings`, eac
 - The server accepts multiple concurrent transport connections.
 - Each connection has isolated state and bounded resources.
 - Shutdown closes listeners, sessions, tasks, and channels cleanly.
-- FFI and Kotlin lifecycle controls start and stop the same server runtime.
+- The Rust server executable starts the runtime and handles process shutdown without an embedding host.
 
 ### M4 — Authentication and Bedrock login
 
