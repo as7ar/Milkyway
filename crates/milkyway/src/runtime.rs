@@ -723,6 +723,7 @@ fn is_mojang_identity_domain(domain: &str) -> bool {
     domain.trim_end_matches('/').eq_ignore_ascii_case(MOJANG_ISSUER.trim_end_matches('/'))
 }
 
+#[derive(Debug)]
 struct AuthenticatedLogin {
     xuid: String,
     display_name: Option<String>,
@@ -1086,9 +1087,6 @@ mod tests {
             authenticate_login(&login, Some(&identity), Some(&verifier)).unwrap_err(),
             "Login token does not match the authenticated signaling identity."
         );
-        drop(verifier);
-        drop(other_key);
-        drop(verifier);
     }
 
     #[test]
