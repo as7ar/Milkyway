@@ -151,7 +151,8 @@ Implement in milkyway-world and milkyway-entity, integrating through the engine 
 - [x] Implement versioned, checksum-validated chunk persistence with atomic writes, bounded async reads, and world-integrated async load/save.
 - [x] Implement deterministic flat terrain generation with validated, non-overlapping layers.
 - [x] Define entity IDs, bounded entity registry, lifecycle transitions, transforms, and validated attributes.
-- [x] Add world-backed player entity creation/removal with bounded entity registry and duplicate-XUID protection.\n- [ ] Implement network-visible player spawn, movement, and basic collision.
+- [x] Add world-backed player entity creation/removal with bounded entity registry and duplicate-XUID protection.\n- [x] Implement server-side player movement validation, bounded displacement, and axis-separated block collision.
+- [ ] Decode PlayerAuthInput and synchronize authoritative movement with clients and other players.
 - [ ] Implement block and entity interaction.
 - [ ] Add inventory and item foundations.
 - [x] Add a bounded deterministic tick scheduler; integrating it into the engine tick loop remains pending.
