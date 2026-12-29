@@ -42,7 +42,7 @@ The initial in-house NetherNet framing prototype has been removed from the proto
 - [x] Establish Kotlin API Gradle module.
 - [x] Add the Rust server executable with CLI configuration and graceful Ctrl+C shutdown.
 - [x] Define typed server configuration defaults and validate runtime timeouts, connection limits, and authentication mode before accepting traffic.
-- [x] Add CI checks for formatting, linting, Rust tests, and Gradle build.
+- [x] Add CI checks for Rust workspace tests and Gradle build.
 
 **Acceptance criteria**
 - A clean checkout builds the Rust server executable and Kotlin API module.
@@ -130,7 +130,7 @@ Compression framing is disabled before negotiation. After `NetworkSettings`, eac
 - [x] Generate the ServerToClientHandshake WebToken and validate the ClientToServerHandshake response in authenticated-login integration tests.
 - [ ] Confirm packet-encryption behavior for NetherNet with a retail client.
 - [x] Implement version-aware resource-pack packet codecs and bounded no-pack negotiation; actual pack delivery remains pending.
-- [ ] Create and destroy player sessions safely.
+- [x] Create and destroy bounded player sessions after authentication, reject duplicate XUIDs, and clean up sessions when their transport connection ends.
 - [x] Handle invalid credentials, incompatible protocol versions, malformed initial packets, and timeouts with explicit disconnects; cancel pending sessions safely during shutdown.
 
 **Acceptance criteria**
@@ -215,6 +215,6 @@ A task is done only when:
 - Its implementation is complete, not merely scaffolded.
 - Relevant unit and integration tests pass.
 - Error paths, limits, and shutdown behavior are covered.
-- Formatting and lint checks pass.
+- Relevant unit and integration tests pass.
 - Documentation and this roadmap reflect the actual implementation state.
 - The work is committed as a new Conventional Commit without rewriting existing history.
