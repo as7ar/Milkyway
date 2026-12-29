@@ -10,7 +10,7 @@ use milkyway_world::{
     BlockStateId, ChunkPos, FlatGenerator, FlatLayer, World, WorldError, WorldGenerationError,
     WorldSettings,
 };
-use tokio::sync::RwLock;
+use tokio::sync::{Mutex, RwLock};
 
 const PLAYER_ENTITY_KIND: EntityKind = EntityKind(1);
 const DEFAULT_MAX_ENTITIES: usize = 16_384;
@@ -46,6 +46,7 @@ pub struct GameWorld {
     entities: Arc<RwLock<EntityRegistry>>,
     players: Arc<RwLock<HashMap<String, EntityId>>>,
     next_entity_id: AtomicU64,
+    movement_lock: Mutex<()>,
 }
 
 impl GameWorld {
@@ -72,6 +73,7 @@ impl GameWorld {
             entities: Arc::new(RwLock::new(EntityRegistry::new(DEFAULT_MAX_ENTITIES)?)),
             players: Arc::new(RwLock::new(HashMap::new())),
             next_entity_id: AtomicU64::new(1),
+            movement_lock: Mutex::new(()),
         })
     }
 
@@ -237,21 +239,30 @@ impl GameWorld {
             || !requested.z.is_finite()
             || !rotation.pitch.is_finite()
             || !rotation.yaw.is_finite()
+            || requested.x.abs() > 30_000_000.0
+            || requested.z.abs() > 30_000_000.0
+            || rotation.pitch.abs() > 90.0
             || !max_distance.is_finite()
             || max_distance <= 0.0
+            || max_distance > 8.0
         {
             return Err(GameWorldError::InvalidMovement);
         }
 
-        let mut players = self.players.write().await;
-        let entity_id = *players
+        let _movement = self.movement_lock.lock().await;
+        let entity_id = *self
+            .players
+            .read()
+            .await
             .get(xuid)
             .ok_or_else(|| GameWorldError::PlayerNotSpawned(xuid.to_owned()))?;
-        let mut entities = self.entities.write().await;
-        let entity = entities
-            .get_mut(entity_id)
-            .ok_or_else(|| GameWorldError::PlayerNotSpawned(xuid.to_owned()))?;
-        let current = entity.transform();
+        let current = self
+            .entities
+            .read()
+            .await
+            .get(entity_id)
+            .ok_or_else(|| GameWorldError::PlayerNotSpawned(xuid.to_owned()))?
+            .transform();
         let dx = requested.x - current.position.x;
         let dy = requested.y - current.position.y;
         let dz = requested.z - current.position.z;
@@ -272,11 +283,16 @@ impl GameWorld {
             }
         }
 
-        entity.set_transform(Transform::new(
-            position,
-            rotation,
-            Vec3::new(0.0, 0.0, 0.0),
-        ))?;
+        self.entities
+            .write()
+            .await
+            .get_mut(entity_id)
+            .ok_or_else(|| GameWorldError::PlayerNotSpawned(xuid.to_owned()))?
+            .set_transform(Transform::new(
+                position,
+                rotation,
+                Vec3::new(0.0, 0.0, 0.0),
+            ))?;
         Ok(position)
     }
 
