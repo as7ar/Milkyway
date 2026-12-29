@@ -131,6 +131,7 @@ impl GameWorld {
     pub async fn player_entity(&self, xuid: &str) -> Option<Entity> {
         let players = self.players.read().await;
         let entity_id = *players.get(xuid)?;
+        drop(players);
         self.entities.read().await.get(entity_id).cloned()
     }
 
