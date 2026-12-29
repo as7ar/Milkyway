@@ -389,9 +389,14 @@ mod tests {
 
     #[test]
     fn resource_packs_info_round_trips_empty_and_populated_pack_lists() {
-        let mut packet = ResourcePacksInfoPacket::default();
-        packet.resource_pack_required = true;
-        packet.world_template.version = "1.0.0".to_owned();
+        let mut packet = ResourcePacksInfoPacket {
+            resource_pack_required: true,
+            world_template: PackIdVersion {
+                version: "1.0.0".to_owned(),
+                ..PackIdVersion::default()
+            },
+            ..ResourcePacksInfoPacket::default()
+        };
         packet.resource_packs.push(ResourcePackInfo {
             id_version: PackIdVersion {
                 uuid: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],

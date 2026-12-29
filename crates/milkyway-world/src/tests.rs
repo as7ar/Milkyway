@@ -33,7 +33,7 @@ fn encodes_sparse_sub_chunks_before_biomes_and_empty_entity_arrays() {
         &[9, 0, 0xFC, 9, 0, 0xFD, 9, 0, 0xFE, 9, 0, 0xFF]
     );
     assert_eq!(&encoded.data[12..16], &[9, 1, 0, 3]);
-    assert!(encoded.data[..encoded.data.len() - 2].ends_with(&vec![0xFF; 23]));
+    assert!(encoded.data[..encoded.data.len() - 2].ends_with(&[0xFF; 23]));
     assert_eq!(&encoded.data[encoded.data.len() - 2..], &[0, 0]);
 }
 
@@ -189,8 +189,10 @@ async fn world_validates_dimension_bounds_and_stores_blocks_concurrently() {
 
 #[tokio::test]
 async fn world_does_not_allocate_air_chunks_and_enforces_loaded_chunk_limit() {
-    let mut settings = WorldSettings::default();
-    settings.max_loaded_chunks = 1;
+    let settings = WorldSettings {
+        max_loaded_chunks: 1,
+        ..WorldSettings::default()
+    };
     let world = World::new(settings).unwrap();
 
     assert!(!world
