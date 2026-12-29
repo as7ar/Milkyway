@@ -1308,71 +1308,99 @@ async fn receive_packet(
     expected_id: u16,
     timeout_message: &str,
 ) -> Result<Option<BedrockPacket>> {
-    let Some(message) = receive_message_or_disconnect(
-        connection,
-        shutdown,
-        duration,
-        version,
-        Some(compression),
-        timeout_message,
-    )
-    .await?
-    else {
-        return Ok(None);
-    };
-
-    if message.channel != Channel::Reliable {
-        send_disconnect(
+    loop {
+        let Some(message) = receive_message_or_disconnect(
             connection,
+            shutdown,
+            duration,
             version,
-            49,
-            "Expected packet on the reliable channel.",
             Some(compression),
+            timeout_message,
         )
-        .await?;
-        return Ok(None);
-    }
+        .await?
+        else {
+            return Ok(None);
+        };
 
-    let decompressed = match compression.decode(&message.payload) {
-        Ok(batch) => batch,
-        Err(_) => {
+        if message.channel != Channel::Reliable {
             send_disconnect(
                 connection,
                 version,
                 49,
-                "Invalid compressed Bedrock packet.",
+                "Expected packet on the reliable channel.",
                 Some(compression),
             )
             .await?;
             return Ok(None);
         }
-    };
-    let batch = match BedrockBatch::decode(&decompressed) {
-        Ok(batch) => batch,
-        Err(_) => {
+
+        let decompressed = match compression.decode(&message.payload) {
+            Ok(batch) => batch,
+            Err(_) => {
+                send_disconnect(
+                    connection,
+                    version,
+                    49,
+                    "Invalid compressed Bedrock packet.",
+                    Some(compression),
+                )
+                .await?;
+                return Ok(None);
+            }
+        };
+        let batch = match BedrockBatch::decode(&decompressed) {
+            Ok(batch) => batch,
+            Err(_) => {
+                send_disconnect(
+                    connection,
+                    version,
+                    49,
+                    "Invalid Bedrock packet batch.",
+                    Some(compression),
+                )
+                .await?;
+                return Ok(None);
+            }
+        };
+
+        let mut expected_packet = None;
+        for packet in batch.packets() {
+            if packet.id == 129 {
+                let mut reader = Reader::new(&packet.payload);
+                if reader.read_bool().is_err() || !reader.is_empty() {
+                    send_disconnect(
+                        connection,
+                        version,
+                        49,
+                        "Invalid ClientCacheStatus packet.",
+                        Some(compression),
+                    )
+                    .await?;
+                    return Ok(None);
+                }
+                continue;
+            }
+
+            if packet.id == expected_id && expected_packet.is_none() {
+                expected_packet = Some(packet.clone());
+                continue;
+            }
+
             send_disconnect(
                 connection,
                 version,
                 49,
-                "Invalid Bedrock packet batch.",
+                "Unexpected packet during resource pack negotiation.",
                 Some(compression),
             )
             .await?;
             return Ok(None);
         }
-    };
-    if batch.packets().len() != 1 || batch.packets()[0].id != expected_id {
-        send_disconnect(
-            connection,
-            version,
-            49,
-            "Unexpected packet during resource pack negotiation.",
-            Some(compression),
-        )
-        .await?;
-        return Ok(None);
+
+        if expected_packet.is_some() {
+            return Ok(expected_packet);
+        }
     }
-    Ok(batch.packets().first().cloned())
 }
 
 async fn send_packet<P: BedrockPacketCodec>(
@@ -1921,6 +1949,16 @@ mod tests {
                 .resource_packs
                 .is_empty()
         );
+
+        let cache_status = BedrockBatch::from_packets(vec![
+            BedrockPacket::new(129, vec![1]).unwrap(),
+        ])
+        .encode()
+        .unwrap();
+        client
+            .send(&compression.encode(&cache_status).unwrap())
+            .await
+            .unwrap();
 
         let downloading_finished = encode_packet(
             &ResourcePackClientResponsePacket {
