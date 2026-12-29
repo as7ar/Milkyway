@@ -121,7 +121,7 @@ impl PlayerAuthInputPacket {
         Ok(())
     }
 
-    fn validate_values(&self) -> Result<()> {
+    fn validate_values(&self, version: ProtocolVersion) -> Result<()> {
         self.rotation.validate()?;
         self.position.validate()?;
         self.move_vector.validate()?;
@@ -133,7 +133,12 @@ impl PlayerAuthInputPacket {
         if !self.head_rotation.is_finite() {
             return Err(CodecError::InvalidPacketFields("PlayerAuthInput head rotation is non-finite"));
         }
-        if self.input_mode > 6
+        let valid_input_mode = match version {
+            ProtocolVersion::V1_26_60 => matches!(self.input_mode, 0 | 1 | 2 | 3 | 5),
+            ProtocolVersion::V1_26_70 => matches!(self.input_mode, 0 | 1 | 2 | 3 | 5 | 6),
+            _ => false,
+        };
+        if !valid_input_mode
             || !matches!(self.play_mode, 0 | 1 | 2 | 7 | 9)
             || !matches!(self.interaction_model, 0..=3)
         {
@@ -150,7 +155,7 @@ impl BedrockPacketCodec for PlayerAuthInputPacket {
         Self::validate_version(version)?;
         Self::validate_flags(&self.input_flags)?;
         self.reject_unsupported_optional_fields()?;
-        self.validate_values()?;
+        self.validate_values(version)?;
 
         write_vec2(writer, self.rotation)?;
         write_vec3(writer, self.position)?;
