@@ -998,6 +998,7 @@ fn log_session_result(joined: std::result::Result<Result<()>, JoinError>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use milkyway_auth::MOJANG_AUDIENCE;
     use mcbrs_nethernet::{ClientCredentials, JwkSetVerifier, NetherNetClient, NetherNetClientConfig, ServerInfo};
     use mcbrs_nethernet::identity::jose::{SigningKey, sign_jwt, unix_now};
     use std::net::SocketAddr;
