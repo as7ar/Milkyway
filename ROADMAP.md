@@ -154,7 +154,8 @@ Implement in milkyway-world and milkyway-entity, integrating through the engine 
 - [x] Define entity IDs, bounded entity registry, lifecycle transitions, transforms, and validated attributes.
 - [x] Add world-backed player entity creation/removal with bounded entity registry and duplicate-XUID protection.
 - [x] Implement server-side player movement validation, bounded displacement, world-border checks, and axis-separated block collision.
-- [ ] Decode the version-specific PlayerAuthInput schema and synchronize authoritative movement with clients and other players.
+- [x] Decode bounded PlayerAuthInput movement fields for protocol 2225 and 2259; reject unsupported optional inventory, block-action, and vehicle payloads.
+- [ ] Simulate movement from client input and synchronize authoritative corrections with clients and other players.
 - [x] Keep authenticated player sessions alive after initial world entry and release entities on disconnect.
 - [ ] Implement block and entity interaction.
 - [ ] Add inventory and item foundations.

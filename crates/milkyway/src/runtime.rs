@@ -15,6 +15,7 @@ use milkyway_protocol::bedrock::{
     RequestNetworkSettingsPacket, ResourcePackClientResponse, ResourcePackClientResponsePacket,
     ResourcePackStackPacket, ResourcePacksInfoPacket, SctpRecoveryProfile,
     ServerToClientHandshakePacket, StartGamePacket, LevelSettings, SpawnPosition, Writer,
+    PlayerAuthInputPacket,
 };
 use milkyway_world::{BlockPos, Dimension, WorldSettings};
 use crate::{GameWorld, GameWorldError, PlayerSession, PlayerSessionRegistry, SessionError};
@@ -943,8 +944,18 @@ async fn run_play_session(
         for packet in batch.packets() {
             match packet.id {
                 144 => {
-                    // Protocol 2259 uses the versioned Cereal schema for
-                    // PlayerAuthInput; do not parse it with the legacy layout.
+                    if let Err(error) = PlayerAuthInputPacket::decode(version, &packet.payload) {
+                        tracing::debug!(%error, "Rejected malformed or unsupported PlayerAuthInput packet");
+                        send_disconnect(
+                            connection,
+                            version,
+                            49,
+                            "Unsupported or malformed player input.",
+                            Some(compression),
+                        )
+                        .await?;
+                        return Ok(());
+                    }
                 }
                 5 => return Ok(()),
                 _ => {}
