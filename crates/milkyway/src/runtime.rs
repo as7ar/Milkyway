@@ -19,7 +19,7 @@ use milkyway_protocol::bedrock::{
     PlayerAuthInputPacket, CorrectPlayerMovePredictionPacket, PlayerMovementSettings,
     LevelChunkPacket, NetworkChunkPublisherUpdatePacket, initial_registry_packets,
     RequestChunkRadiusPacket, ChunkRadiusUpdatedPacket, ServerboundLoadingScreenPacket,
-    ServerboundLoadingScreenType,
+    ServerboundLoadingScreenType, SetLocalPlayerAsInitializedPacket,
 };
 use milkyway_world::{BlockPos, Dimension, WorldSettings};
 use crate::{GameWorld, GameWorldError, PlayerSession, PlayerSessionRegistry, SessionError};
@@ -1103,10 +1103,13 @@ async fn receive_initial_world_completion(
 
         for packet in batch.packets() {
             match packet.id {
-                113 if !initialized => {
+                id if id == SetLocalPlayerAsInitializedPacket::ID as u16 && !initialized => {
                     let mut reader = Reader::new(&packet.payload);
-                    let runtime_id = match reader.read_var_u64() {
-                        Ok(runtime_id) if reader.is_empty() => runtime_id,
+                    let runtime_id = match SetLocalPlayerAsInitializedPacket::decode_payload(
+                        version,
+                        &mut reader,
+                    ) {
+                        Ok(packet) if reader.is_empty() => packet.runtime_entity_id,
                         _ => {
                             send_disconnect(
                                 connection,
@@ -2361,10 +2364,12 @@ mod tests {
             PlayStatus::PlayerSpawn
         );
 
-        let initialized = BedrockBatch::from_packets(vec![
-            BedrockPacket::new(113, vec![1]).unwrap(),
-        ])
-        .encode()
+        let initialized = encode_packet(
+            &SetLocalPlayerAsInitializedPacket {
+                runtime_entity_id: 1,
+            },
+            version,
+        )
         .unwrap();
         client
             .send(&compression.encode(&initialized).unwrap())

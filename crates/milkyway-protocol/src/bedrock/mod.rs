@@ -40,6 +40,7 @@ pub use packets::{
 pub use registries::initial_registry_packets;
 pub use initialization::{
     ChunkRadiusUpdatedPacket, RequestChunkRadiusPacket, ServerboundLoadingScreenPacket,
+    SetLocalPlayerAsInitializedPacket,
     ServerboundLoadingScreenType,
 };
 pub use resource_packs::{

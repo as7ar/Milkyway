@@ -7,6 +7,7 @@ use super::{
 pub const REQUEST_CHUNK_RADIUS_PACKET_ID: u32 = 69;
 pub const CHUNK_RADIUS_UPDATED_PACKET_ID: u32 = 70;
 pub const SERVERBOUND_LOADING_SCREEN_PACKET_ID: u32 = 312;
+pub const SET_LOCAL_PLAYER_AS_INITIALIZED_PACKET_ID: u32 = 113;
 
 fn ensure_supported_version(version: ProtocolVersion) -> Result<()> {
     if ProtocolVersion::from_number(version.number()).is_none() {
@@ -69,6 +70,27 @@ impl BedrockPacketCodec for ChunkRadiusUpdatedPacket {
             return Err(CodecError::InvalidPacketFields("granted chunk radius cannot be negative"));
         }
         Ok(Self { radius })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SetLocalPlayerAsInitializedPacket {
+    pub runtime_entity_id: u64,
+}
+
+impl BedrockPacketCodec for SetLocalPlayerAsInitializedPacket {
+    const ID: u32 = SET_LOCAL_PLAYER_AS_INITIALIZED_PACKET_ID;
+
+    fn encode_payload(&self, version: ProtocolVersion, writer: &mut Writer) -> Result<()> {
+        ensure_supported_version(version)?;
+        writer.write_var_u64(self.runtime_entity_id)
+    }
+
+    fn decode_payload(version: ProtocolVersion, reader: &mut Reader<'_>) -> Result<Self> {
+        ensure_supported_version(version)?;
+        Ok(Self {
+            runtime_entity_id: reader.read_var_u64()?,
+        })
     }
 }
 
@@ -140,6 +162,16 @@ mod tests {
         let decoded = P::decode_payload(version, &mut reader).unwrap();
         assert_eq!(decoded, packet);
         assert!(reader.is_empty());
+    }
+
+    #[test]
+    fn round_trips_local_player_initialization_runtime_id() {
+        for runtime_entity_id in [0, 1, u32::MAX as u64 + 1, u64::MAX] {
+            round_trip(
+                SetLocalPlayerAsInitializedPacket { runtime_entity_id },
+                ProtocolVersion::V1_26_70,
+            );
+        }
     }
 
     #[test]

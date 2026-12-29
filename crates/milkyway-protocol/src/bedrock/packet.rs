@@ -19,6 +19,7 @@ pub const NETWORK_CHUNK_PUBLISHER_UPDATE_PACKET_ID: u32 = 121;
 pub const REQUEST_CHUNK_RADIUS_PACKET_ID: u32 = 69;
 pub const CHUNK_RADIUS_UPDATED_PACKET_ID: u32 = 70;
 pub const SERVERBOUND_LOADING_SCREEN_PACKET_ID: u32 = 312;
+pub const SET_LOCAL_PLAYER_AS_INITIALIZED_PACKET_ID: u32 = 113;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PacketDirection {
@@ -43,6 +44,13 @@ impl PacketDescriptor {
 }
 
 const PACKET_DESCRIPTORS: &[PacketDescriptor] = &[
+    PacketDescriptor {
+        id: SET_LOCAL_PLAYER_AS_INITIALIZED_PACKET_ID,
+        name: "SetLocalPlayerAsInitialized",
+        direction: PacketDirection::ClientToServer,
+        first_protocol: ProtocolVersion::V1_26_60,
+        last_protocol: ProtocolVersion::V1_26_70,
+    },
     PacketDescriptor {
         id: REQUEST_CHUNK_RADIUS_PACKET_ID,
         name: "RequestChunkRadius",
@@ -235,7 +243,7 @@ mod tests {
             assert_eq!(request.direction, PacketDirection::ClientToServer);
             assert_eq!(settings.id, NETWORK_SETTINGS_PACKET_ID);
             assert_eq!(settings.direction, PacketDirection::ServerToClient);
-            assert_eq!(registry.packets().count(), 18);
+            assert_eq!(registry.packets().count(), 19);
             let publisher = registry.get_by_id(NETWORK_CHUNK_PUBLISHER_UPDATE_PACKET_ID).unwrap();
             assert_eq!(publisher.name, "NetworkChunkPublisherUpdate");
             assert_eq!(publisher.direction, PacketDirection::ServerToClient);
