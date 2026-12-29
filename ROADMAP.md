@@ -148,7 +148,8 @@ Implement in milkyway-world and milkyway-entity, integrating through the engine 
 
 - [x] Define validated world settings, dimensions, block/chunk coordinates, chunk columns, sub-chunks, and bounded paletted block-state storage.
 - [x] Generate and serialize bounded 5×5 chunk areas around joining players and send them as Bedrock LevelChunk packets.
-- [ ] Complete protocol bootstrap packets and dynamic chunk streaming as players move.
+- [ ] Complete the remaining protocol bootstrap packets.
+- [x] Stream newly visible chunks as players move, without retransmitting chunks that remain in the current view window.
 - [x] Implement versioned, checksum-validated chunk persistence with atomic writes, bounded async reads, and world-integrated async load/save.
 - [x] Implement deterministic flat terrain generation with validated, non-overlapping layers.
 - [x] Define entity IDs, bounded entity registry, lifecycle transitions, transforms, and validated attributes.
