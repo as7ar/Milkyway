@@ -6,7 +6,7 @@ pub const MAX_LEVEL_CHUNK_SUB_CHUNKS: u32 = 64;
 pub const MAX_LEVEL_CHUNK_DATA_SIZE: usize = 1024 * 1024;
 const MAX_CACHE_METADATA_ENTRIES: usize = MAX_LEVEL_CHUNK_SUB_CHUNKS as usize + 1;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LevelChunkPacket {
     pub chunk_x: i32,
     pub chunk_z: i32,
@@ -19,21 +19,6 @@ pub struct LevelChunkPacket {
     pub client_biome_update: bool,
 }
 
-impl Default for LevelChunkPacket {
-    fn default() -> Self {
-        Self {
-            chunk_x: 0,
-            chunk_z: 0,
-            dimension: 0,
-            sub_chunk_count: 0,
-            client_sub_chunk_limit: None,
-            cache_enabled: false,
-            cache_metadata: Vec::new(),
-            serialized_chunk_data: Vec::new(),
-            client_biome_update: false,
-        }
-    }
-}
 
 impl BedrockPacketCodec for LevelChunkPacket {
     const ID: u32 = LEVEL_CHUNK_PACKET_ID;

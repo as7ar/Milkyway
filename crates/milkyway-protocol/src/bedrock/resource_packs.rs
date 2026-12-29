@@ -166,7 +166,7 @@ pub struct ExperimentToggle {
     pub enabled: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ResourcePackStackPacket {
     pub texture_pack_required: bool,
     pub texture_packs: Vec<ResourcePackStackEntry>,
@@ -176,18 +176,6 @@ pub struct ResourcePackStackPacket {
     pub editor_pack_types: u8,
 }
 
-impl Default for ResourcePackStackPacket {
-    fn default() -> Self {
-        Self {
-            texture_pack_required: false,
-            texture_packs: Vec::new(),
-            base_game_version: String::new(),
-            experiments: Vec::new(),
-            experiments_ever_toggled: false,
-            editor_pack_types: 0,
-        }
-    }
-}
 
 impl BedrockPacketCodec for ResourcePackStackPacket {
     const ID: u32 = RESOURCE_PACK_STACK_PACKET_ID;

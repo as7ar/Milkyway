@@ -52,21 +52,6 @@ impl fmt::Display for CodecError {
             Self::TrailingBytes(length) => {
                 write!(f, "packet payload contains {length} trailing bytes")
             }
-            Self::BufferLimitExceeded { attempted, limit } => {
-                write!(f, "encoded buffer size {attempted} exceeds limit {limit}")
-            }
-            Self::UnsupportedEnumValue { type_name, value } => {
-                write!(f, "unsupported {type_name} value: {value}")
-            }
-            Self::VersionFieldMismatch { field, protocol } => {
-                write!(f, "field {field} is incompatible with protocol {protocol}")
-            }
-            Self::UnsupportedProtocolVersion(protocol) => {
-                write!(f, "unsupported protocol version: {protocol}")
-            }
-            Self::TrailingBytes(length) => {
-                write!(f, "packet payload contains {length} trailing bytes")
-            }
             Self::InvalidPacketFields(reason) => write!(f, "invalid packet fields: {reason}"),
             Self::InvalidJson => f.write_str("login identity contains invalid JSON"),
             Self::InvalidLoginEnvelope(reason) => {
