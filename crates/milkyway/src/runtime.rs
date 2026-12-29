@@ -18,6 +18,8 @@ use milkyway_protocol::bedrock::{
     ServerToClientHandshakePacket, StartGamePacket, LevelSettings, SpawnPosition, Writer,
     PlayerAuthInputPacket, CorrectPlayerMovePredictionPacket, PlayerMovementSettings,
     LevelChunkPacket, NetworkChunkPublisherUpdatePacket, initial_registry_packets,
+    RequestChunkRadiusPacket, ChunkRadiusUpdatedPacket, ServerboundLoadingScreenPacket,
+    ServerboundLoadingScreenType,
 };
 use milkyway_world::{BlockPos, Dimension, WorldSettings};
 use crate::{GameWorld, GameWorldError, PlayerSession, PlayerSessionRegistry, SessionError};
@@ -901,102 +903,23 @@ async fn run_login_exchange(
         send_raw_packet(connection, packet_id, payload.to_vec(), &compression).await?;
     }
 
-    let initial_chunks = config.game_world.chunk_packets_around(position, PLAYER_CHUNK_VIEW_RADIUS).await?;
-    let mut chunk_stream = ChunkStreamState::new(position);
-    send_chunk_publisher_update(connection, position, version, &compression).await?;
-    for chunk_packet in initial_chunks {
-        send_packet(connection, &chunk_packet, version, Some(&compression)).await?;
-    }
-
-    let Some(initialized_message) = receive_message_or_disconnect(
+    let Some(view_radius) = receive_initial_world_requests(
         connection,
         shutdown,
         config.idle_timeout,
         version,
-        Some(&compression),
-        "Timed out waiting for SetLocalPlayerAsInitialized.",
+        &compression,
     )
     .await?
     else {
         return Ok(());
     };
-    if initialized_message.channel != Channel::Reliable {
-        send_disconnect(
-            connection,
-            version,
-            49,
-            "Expected SetLocalPlayerAsInitialized on the reliable channel.",
-            Some(&compression),
-        )
-        .await?;
-        return Ok(());
-    }
 
-    let initialized_payload = match compression.decode(&initialized_message.payload) {
-        Ok(payload) => payload,
-        Err(_) => {
-            send_disconnect(
-                connection,
-                version,
-                49,
-                "Invalid compressed player initialization packet.",
-                Some(&compression),
-            )
-            .await?;
-            return Ok(());
-        }
-    };
-    let initialized_batch = match BedrockBatch::decode(&initialized_payload) {
-        Ok(batch) => batch,
-        Err(_) => {
-            send_disconnect(
-                connection,
-                version,
-                49,
-                "Invalid player initialization packet batch.",
-                Some(&compression),
-            )
-            .await?;
-            return Ok(());
-        }
-    };
-    if initialized_batch.packets().len() != 1 || initialized_batch.packets()[0].id != 113 {
-        send_disconnect(
-            connection,
-            version,
-            49,
-            "Expected SetLocalPlayerAsInitialized after world initialization.",
-            Some(&compression),
-        )
-        .await?;
-        return Ok(());
-    }
-
-    let mut initialized_reader = Reader::new(&initialized_batch.packets()[0].payload);
-    let initialized_runtime_id = match initialized_reader.read_var_u64() {
-        Ok(runtime_id) if initialized_reader.is_empty() => runtime_id,
-        _ => {
-            send_disconnect(
-                connection,
-                version,
-                49,
-                "Invalid SetLocalPlayerAsInitialized packet.",
-                Some(&compression),
-            )
-            .await?;
-            return Ok(());
-        }
-    };
-    if initialized_runtime_id != player.runtime_id().0 {
-        send_disconnect(
-            connection,
-            version,
-            49,
-            "SetLocalPlayerAsInitialized referenced an unknown player.",
-            Some(&compression),
-        )
-        .await?;
-        return Ok(());
+    let initial_chunks = config.game_world.chunk_packets_around(position, view_radius).await?;
+    let mut chunk_stream = ChunkStreamState::new(position, view_radius);
+    send_chunk_publisher_update(connection, position, view_radius, version, &compression).await?;
+    for chunk_packet in initial_chunks {
+        send_packet(connection, &chunk_packet, version, Some(&compression)).await?;
     }
 
     send_packet(
@@ -1008,6 +931,19 @@ async fn run_login_exchange(
         Some(&compression),
     )
     .await?;
+
+    if !receive_initial_world_completion(
+        connection,
+        shutdown,
+        config.idle_timeout,
+        version,
+        &compression,
+        player.runtime_id().0,
+    )
+    .await?
+    {
+        return Ok(());
+    }
     tracing::info!("Bedrock player entered the initial world session");
     run_play_session(
         connection,
@@ -1016,18 +952,292 @@ async fn run_login_exchange(
         version,
         &compression,
         &authenticated.xuid,
+        view_radius,
         &mut chunk_stream,
     )
     .await
 }
 
 const PLAYER_CHUNK_VIEW_RADIUS: i32 = 2;
-const PLAYER_CHUNK_PUBLISHER_RADIUS: u32 =
-    (PLAYER_CHUNK_VIEW_RADIUS as u32 * 2 + 1) * 16;
+
+async fn receive_initial_world_requests(
+    connection: &NetworkConnection,
+    shutdown: &mut watch::Receiver<bool>,
+    idle_timeout: Duration,
+    version: ProtocolVersion,
+    compression: &BatchCompression,
+) -> Result<Option<i32>> {
+    let mut requested_radius = None;
+    let mut loading_screen_started = false;
+
+    while requested_radius.is_none() || !loading_screen_started {
+        let Some(batch) = receive_bootstrap_batch(
+            connection,
+            shutdown,
+            idle_timeout,
+            version,
+            compression,
+            "Timed out waiting for initial world setup.",
+        )
+        .await?
+        else {
+            return Ok(None);
+        };
+
+        for packet in batch.packets() {
+            match packet.id {
+                id if id == RequestChunkRadiusPacket::ID as u16 && requested_radius.is_none() => {
+                    let mut reader = Reader::new(&packet.payload);
+                    let request = match RequestChunkRadiusPacket::decode_payload(version, &mut reader) {
+                        Ok(request) if reader.is_empty() => request,
+                        _ => {
+                            send_disconnect(
+                                connection,
+                                version,
+                                49,
+                                "Invalid RequestChunkRadius packet.",
+                                Some(compression),
+                            )
+                            .await?;
+                            return Ok(None);
+                        }
+                    };
+                    let client_limit = if request.max_radius == 0 {
+                        PLAYER_CHUNK_VIEW_RADIUS
+                    } else {
+                        i32::from(request.max_radius)
+                    };
+                    let radius = request.radius.min(client_limit).min(PLAYER_CHUNK_VIEW_RADIUS);
+                    send_packet(
+                        connection,
+                        &ChunkRadiusUpdatedPacket { radius },
+                        version,
+                        Some(compression),
+                    )
+                    .await?;
+                    requested_radius = Some(radius);
+                }
+                id if id == ServerboundLoadingScreenPacket::ID as u16 && !loading_screen_started => {
+                    let mut reader = Reader::new(&packet.payload);
+                    let loading_screen = match ServerboundLoadingScreenPacket::decode_payload(version, &mut reader) {
+                        Ok(packet) if reader.is_empty() => packet,
+                        _ => {
+                            send_disconnect(
+                                connection,
+                                version,
+                                49,
+                                "Invalid initial loading screen packet.",
+                                Some(compression),
+                            )
+                            .await?;
+                            return Ok(None);
+                        }
+                    };
+                    if loading_screen.loading_screen_type != ServerboundLoadingScreenType::StartLoadingScreen
+                        || loading_screen.loading_screen_id.is_some()
+                    {
+                        send_disconnect(
+                            connection,
+                            version,
+                            49,
+                            "Expected the initial StartLoadingScreen packet without an ID.",
+                            Some(compression),
+                        )
+                        .await?;
+                        return Ok(None);
+                    }
+                    loading_screen_started = true;
+                }
+                _ => {
+                    send_disconnect(
+                        connection,
+                        version,
+                        49,
+                        "Unexpected packet during initial world setup.",
+                        Some(compression),
+                    )
+                    .await?;
+                    return Ok(None);
+                }
+            }
+        }
+    }
+
+    Ok(requested_radius)
+}
+
+async fn receive_initial_world_completion(
+    connection: &NetworkConnection,
+    shutdown: &mut watch::Receiver<bool>,
+    idle_timeout: Duration,
+    version: ProtocolVersion,
+    compression: &BatchCompression,
+    expected_runtime_id: u64,
+) -> Result<bool> {
+    let mut initialized = false;
+    let mut loading_screen_ended = false;
+
+    while !initialized || !loading_screen_ended {
+        let Some(batch) = receive_bootstrap_batch(
+            connection,
+            shutdown,
+            idle_timeout,
+            version,
+            compression,
+            "Timed out waiting for the client to finish world initialization.",
+        )
+        .await?
+        else {
+            return Ok(false);
+        };
+
+        for packet in batch.packets() {
+            match packet.id {
+                113 if !initialized => {
+                    let mut reader = Reader::new(&packet.payload);
+                    let runtime_id = match reader.read_var_u64() {
+                        Ok(runtime_id) if reader.is_empty() => runtime_id,
+                        _ => {
+                            send_disconnect(
+                                connection,
+                                version,
+                                49,
+                                "Invalid SetLocalPlayerAsInitialized packet.",
+                                Some(compression),
+                            )
+                            .await?;
+                            return Ok(false);
+                        }
+                    };
+                    if runtime_id != expected_runtime_id {
+                        send_disconnect(
+                            connection,
+                            version,
+                            49,
+                            "SetLocalPlayerAsInitialized referenced an unknown player.",
+                            Some(compression),
+                        )
+                        .await?;
+                        return Ok(false);
+                    }
+                    initialized = true;
+                }
+                id if id == ServerboundLoadingScreenPacket::ID as u16 && !loading_screen_ended => {
+                    let mut reader = Reader::new(&packet.payload);
+                    let loading_screen = match ServerboundLoadingScreenPacket::decode_payload(version, &mut reader) {
+                        Ok(packet) if reader.is_empty() => packet,
+                        _ => {
+                            send_disconnect(
+                                connection,
+                                version,
+                                49,
+                                "Invalid loading screen completion packet.",
+                                Some(compression),
+                            )
+                            .await?;
+                            return Ok(false);
+                        }
+                    };
+                    if loading_screen.loading_screen_type != ServerboundLoadingScreenType::EndLoadingScreen
+                        || loading_screen.loading_screen_id.is_some()
+                    {
+                        send_disconnect(
+                            connection,
+                            version,
+                            49,
+                            "Expected the initial EndLoadingScreen packet without an ID.",
+                            Some(compression),
+                        )
+                        .await?;
+                        return Ok(false);
+                    }
+                    loading_screen_ended = true;
+                }
+                _ => {
+                    send_disconnect(
+                        connection,
+                        version,
+                        49,
+                        "Unexpected packet while completing initial world initialization.",
+                        Some(compression),
+                    )
+                    .await?;
+                    return Ok(false);
+                }
+            }
+        }
+    }
+
+    Ok(true)
+}
+
+async fn receive_bootstrap_batch(
+    connection: &NetworkConnection,
+    shutdown: &mut watch::Receiver<bool>,
+    idle_timeout: Duration,
+    version: ProtocolVersion,
+    compression: &BatchCompression,
+    timeout_message: &str,
+) -> Result<Option<BedrockBatch>> {
+    let Some(message) = receive_message_or_disconnect(
+        connection,
+        shutdown,
+        idle_timeout,
+        version,
+        Some(compression),
+        timeout_message,
+    )
+    .await?
+    else {
+        return Ok(None);
+    };
+
+    if message.channel != Channel::Reliable {
+        send_disconnect(
+            connection,
+            version,
+            49,
+            "Expected initial world setup packets on the reliable channel.",
+            Some(compression),
+        )
+        .await?;
+        return Ok(None);
+    }
+
+    let decompressed = match compression.decode(&message.payload) {
+        Ok(payload) => payload,
+        Err(_) => {
+            send_disconnect(
+                connection,
+                version,
+                49,
+                "Invalid compressed initial world setup batch.",
+                Some(compression),
+            )
+            .await?;
+            return Ok(None);
+        }
+    };
+    match BedrockBatch::decode(&decompressed) {
+        Ok(batch) => Ok(Some(batch)),
+        Err(_) => {
+            send_disconnect(
+                connection,
+                version,
+                49,
+                "Invalid initial world setup batch.",
+                Some(compression),
+            )
+            .await?;
+            Ok(None)
+        }
+    }
+}
 
 async fn send_chunk_publisher_update(
     connection: &NetworkConnection,
     position: milkyway_entity::Vec3,
+    view_radius: i32,
     version: ProtocolVersion,
     compression: &BatchCompression,
 ) -> Result<()> {
@@ -1037,7 +1247,7 @@ async fn send_chunk_publisher_update(
             position.y.floor() as i32,
             position.z.floor() as i32,
         ],
-        radius: PLAYER_CHUNK_PUBLISHER_RADIUS,
+        radius: (view_radius as u32 * 2 + 1) * 16,
         saved_chunks: Vec::new(),
     };
     send_packet(connection, &packet, version, Some(compression)).await
@@ -1049,11 +1259,12 @@ struct ChunkStreamState {
 }
 
 impl ChunkStreamState {
-    fn new(position: milkyway_entity::Vec3) -> Self {
+    fn new(position: milkyway_entity::Vec3, view_radius: i32) -> Self {
         let center = Self::center(position);
-        let mut visible_chunks = HashSet::with_capacity(25);
-        for z in -PLAYER_CHUNK_VIEW_RADIUS..=PLAYER_CHUNK_VIEW_RADIUS {
-            for x in -PLAYER_CHUNK_VIEW_RADIUS..=PLAYER_CHUNK_VIEW_RADIUS {
+        let diameter = (view_radius as usize).saturating_mul(2).saturating_add(1);
+        let mut visible_chunks = HashSet::with_capacity(diameter.saturating_mul(diameter));
+        for z in -view_radius..=view_radius {
+            for x in -view_radius..=view_radius {
                 visible_chunks.insert((center.0 + x, center.1 + z));
             }
         }
@@ -1103,6 +1314,7 @@ async fn run_play_session(
     version: ProtocolVersion,
     compression: &BatchCompression,
     xuid: &str,
+    view_radius: i32,
     chunk_stream: &mut ChunkStreamState,
 ) -> Result<()> {
     loop {
@@ -1196,6 +1408,7 @@ async fn run_play_session(
                     send_chunk_publisher_update(
                         connection,
                         movement.position,
+                        view_radius,
                         version,
                         compression,
                     )
@@ -1205,7 +1418,7 @@ async fn run_play_session(
                     if center != chunk_stream.center {
                         let chunks = config
                             .game_world
-                            .chunk_packets_around(movement.position, PLAYER_CHUNK_VIEW_RADIUS)
+                            .chunk_packets_around(movement.position, view_radius)
                             .await?;
                         for chunk_packet in chunk_stream.advance(movement.position, chunks) {
                             send_packet(connection, &chunk_packet, version, Some(compression))
@@ -2050,6 +2263,45 @@ mod tests {
             assert_eq!(registry_batch.packets()[0].id, expected_id);
         }
 
+        let request_radius = encode_packet(
+            &RequestChunkRadiusPacket {
+                radius: 8,
+                max_radius: 8,
+            },
+            version,
+        )
+        .unwrap();
+        client
+            .send(&compression.encode(&request_radius).unwrap())
+            .await
+            .unwrap();
+
+        let radius_message = timeout(Duration::from_secs(5), client.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let radius_batch =
+            BedrockBatch::decode(&compression.decode(&radius_message.payload).unwrap()).unwrap();
+        assert_eq!(radius_batch.packets()[0].id, ChunkRadiusUpdatedPacket::ID as u16);
+        let mut reader = Reader::new(&radius_batch.packets()[0].payload);
+        assert_eq!(
+            ChunkRadiusUpdatedPacket::decode_payload(version, &mut reader).unwrap().radius,
+            PLAYER_CHUNK_VIEW_RADIUS
+        );
+
+        let loading_screen_start = encode_packet(
+            &ServerboundLoadingScreenPacket {
+                loading_screen_type: ServerboundLoadingScreenType::StartLoadingScreen,
+                loading_screen_id: None,
+            },
+            version,
+        )
+        .unwrap();
+        client
+            .send(&compression.encode(&loading_screen_start).unwrap())
+            .await
+            .unwrap();
+
         let publisher_message = timeout(Duration::from_secs(5), client.recv())
             .await
             .unwrap()
@@ -2071,16 +2323,6 @@ mod tests {
             assert_eq!(chunk_batch.packets()[0].id, LevelChunkPacket::ID as u16);
         }
 
-        let initialized = BedrockBatch::from_packets(vec![
-            BedrockPacket::new(113, vec![1]).unwrap(),
-        ])
-        .encode()
-        .unwrap();
-        client
-            .send(&compression.encode(&initialized).unwrap())
-            .await
-            .unwrap();
-
         let spawn_message = timeout(Duration::from_secs(5), client.recv())
             .await
             .unwrap()
@@ -2094,6 +2336,29 @@ mod tests {
             PlayStatus::PlayerSpawn
         );
 
+        let initialized = BedrockBatch::from_packets(vec![
+            BedrockPacket::new(113, vec![1]).unwrap(),
+        ])
+        .encode()
+        .unwrap();
+        client
+            .send(&compression.encode(&initialized).unwrap())
+            .await
+            .unwrap();
+
+        let loading_screen_end = encode_packet(
+            &ServerboundLoadingScreenPacket {
+                loading_screen_type: ServerboundLoadingScreenType::EndLoadingScreen,
+                loading_screen_id: None,
+            },
+            version,
+        )
+        .unwrap();
+        client
+            .send(&compression.encode(&loading_screen_end).unwrap())
+            .await
+            .unwrap();
+
         client.close().await;
         shutdown.send(true).unwrap();
         timeout(Duration::from_secs(5), task)
@@ -2105,7 +2370,7 @@ mod tests {
 
     #[test]
     fn chunk_stream_sends_only_chunks_entering_the_visible_window() {
-        let mut stream = ChunkStreamState::new(milkyway_entity::Vec3::new(0.5, 64.0, 0.5));
+        let mut stream = ChunkStreamState::new(milkyway_entity::Vec3::new(0.5, 64.0, 0.5), 2);
         let packets = |center_x: i32| {
             (-2..=2)
                 .flat_map(|z| (-2..=2).map(move |x| (x + center_x, z)))

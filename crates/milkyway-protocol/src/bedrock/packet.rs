@@ -16,6 +16,9 @@ pub const START_GAME_PACKET_ID: u32 = 11;
 pub const PLAYER_AUTH_INPUT_PACKET_ID: u32 = 144;
 pub const CORRECT_PLAYER_MOVE_PREDICTION_PACKET_ID: u32 = 161;
 pub const NETWORK_CHUNK_PUBLISHER_UPDATE_PACKET_ID: u32 = 121;
+pub const REQUEST_CHUNK_RADIUS_PACKET_ID: u32 = 69;
+pub const CHUNK_RADIUS_UPDATED_PACKET_ID: u32 = 70;
+pub const SERVERBOUND_LOADING_SCREEN_PACKET_ID: u32 = 312;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PacketDirection {
@@ -40,6 +43,27 @@ impl PacketDescriptor {
 }
 
 const PACKET_DESCRIPTORS: &[PacketDescriptor] = &[
+    PacketDescriptor {
+        id: REQUEST_CHUNK_RADIUS_PACKET_ID,
+        name: "RequestChunkRadius",
+        direction: PacketDirection::ClientToServer,
+        first_protocol: ProtocolVersion::V1_26_60,
+        last_protocol: ProtocolVersion::V1_26_70,
+    },
+    PacketDescriptor {
+        id: CHUNK_RADIUS_UPDATED_PACKET_ID,
+        name: "ChunkRadiusUpdated",
+        direction: PacketDirection::ServerToClient,
+        first_protocol: ProtocolVersion::V1_26_60,
+        last_protocol: ProtocolVersion::V1_26_70,
+    },
+    PacketDescriptor {
+        id: SERVERBOUND_LOADING_SCREEN_PACKET_ID,
+        name: "ServerboundLoadingScreen",
+        direction: PacketDirection::ClientToServer,
+        first_protocol: ProtocolVersion::V1_26_60,
+        last_protocol: ProtocolVersion::V1_26_70,
+    },
     PacketDescriptor {
         id: NETWORK_CHUNK_PUBLISHER_UPDATE_PACKET_ID,
         name: "NetworkChunkPublisherUpdate",
@@ -211,7 +235,7 @@ mod tests {
             assert_eq!(request.direction, PacketDirection::ClientToServer);
             assert_eq!(settings.id, NETWORK_SETTINGS_PACKET_ID);
             assert_eq!(settings.direction, PacketDirection::ServerToClient);
-            assert_eq!(registry.packets().count(), 15);
+            assert_eq!(registry.packets().count(), 18);
             let publisher = registry.get_by_id(NETWORK_CHUNK_PUBLISHER_UPDATE_PACKET_ID).unwrap();
             assert_eq!(publisher.name, "NetworkChunkPublisherUpdate");
             assert_eq!(publisher.direction, PacketDirection::ServerToClient);

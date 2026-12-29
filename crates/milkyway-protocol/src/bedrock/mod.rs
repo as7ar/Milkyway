@@ -9,6 +9,7 @@ mod packets;
 mod player_auth_input;
 mod resource_packs;
 mod registries;
+mod initialization;
 mod start_game;
 mod version;
 
@@ -37,6 +38,10 @@ pub use packets::{
     MAX_LOGIN_TOKENS_SIZE,
 };
 pub use registries::initial_registry_packets;
+pub use initialization::{
+    ChunkRadiusUpdatedPacket, RequestChunkRadiusPacket, ServerboundLoadingScreenPacket,
+    ServerboundLoadingScreenType,
+};
 pub use resource_packs::{
     ExperimentToggle, PackIdVersion, ResourcePackClientResponse, ResourcePackClientResponsePacket,
     ResourcePackInfo, ResourcePackStackEntry, ResourcePackStackPacket, ResourcePacksInfoPacket,
