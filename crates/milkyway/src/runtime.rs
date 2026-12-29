@@ -396,6 +396,17 @@ async fn run_login_exchange(
     let mut reader = Reader::new(&batch.packets()[0].payload);
     let login = match LoginPacket::decode_payload(version, &mut reader) {
         Ok(login) => login,
+        Err(CodecError::VersionFieldMismatch { field: "client_network_version", .. }) => {
+            send_disconnect(
+                connection,
+                version,
+                8,
+                "Login protocol version does not match the negotiated version.",
+                Some(&compression),
+            )
+            .await?;
+            return Ok(());
+        }
         Err(_) => {
             send_disconnect(
                 connection,
@@ -408,18 +419,6 @@ async fn run_login_exchange(
             return Ok(());
         }
     };
-    if i32::try_from(version.number()).ok() != Some(login.client_network_version) {
-        send_disconnect(
-            connection,
-            version,
-            8,
-            "Login protocol version does not match the negotiated version.",
-            Some(&compression),
-        )
-        .await?;
-        return Ok(());
-    }
-
     let authenticated = match authenticate_login(
         &login,
         connection.identity(),
@@ -1350,7 +1349,7 @@ mod tests {
                 client: client_data_token,
             },
         };
-        let login_batch = encode_packet(&login, version).unwrap();
+        let login_batch = encode_packet(&login, ProtocolVersion::V1_26_70).unwrap();
         client.send(&compression.encode(&login_batch).unwrap()).await.unwrap();
 
         let handshake_message = timeout(Duration::from_secs(5), client.recv())
