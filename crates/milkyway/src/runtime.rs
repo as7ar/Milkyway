@@ -1640,6 +1640,7 @@ mod tests {
         let mut config = ServerConfig::new(network_config(
             directory.path().join("server_identity_key.pem"),
         ));
+        config.compression_threshold = 1;
         config.idle_timeout = Duration::from_millis(100);
         config.network.transport.client_auth = ClientAuth::Required(Arc::new(
             JwkSetVerifier::new().with_key(None, auth_key.verifying_key()),
