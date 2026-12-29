@@ -357,6 +357,71 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn streams_a_bounded_chunk_square_around_the_player() {
+        let world = game_world();
+        let packets = world
+            .chunk_packets_around(Vec3::new(0.5, 64.0, 0.5), 2)
+            .await
+            .unwrap();
+
+        assert_eq!(packets.len(), 25);
+        assert_eq!(world.world().chunk_count().await, 25);
+        assert_eq!(
+            packets.first().map(|packet| (packet.chunk_x, packet.chunk_z)),
+            Some((-2, -2))
+        );
+        assert_eq!(
+            packets.last().map(|packet| (packet.chunk_x, packet.chunk_z)),
+            Some((2, 2))
+        );
+    }
+
+    #[tokio::test]
+    async fn moves_player_and_prevents_movement_through_solid_blocks() {
+        let world = game_world();
+        world.spawn_player("xuid-1").await.unwrap();
+        world
+            .world()
+            .set_block(BlockPos::new(2, 64, 0), BlockStateId(1))
+            .await
+            .unwrap();
+
+        let position = world
+            .move_player_to(
+                "xuid-1",
+                Vec3::new(2.5, 64.0, 0.5),
+                Rotation::ZERO,
+                3.0,
+            )
+            .await
+            .unwrap();
+
+        assert!(position.x < 1.7);
+        assert_eq!(position.y, 64.0);
+        assert_eq!(position.z, 0.5);
+    }
+
+    #[tokio::test]
+    async fn rejects_teleport_distance_and_invalid_chunk_radius() {
+        let world = game_world();
+        world.spawn_player("xuid-1").await.unwrap();
+
+        assert!(matches!(
+            world.move_player_to(
+                "xuid-1",
+                Vec3::new(100.0, 64.0, 0.5),
+                Rotation::ZERO,
+                1.5,
+            ).await,
+            Err(GameWorldError::InvalidMovement)
+        ));
+        assert!(matches!(
+            world.chunk_packets_around(Vec3::new(0.5, 64.0, 0.5), 5).await,
+            Err(GameWorldError::InvalidChunkRadius)
+        ));
+    }
+
+    #[tokio::test]
     async fn rejects_duplicate_player_and_unknown_removal() {
         let world = game_world();
         world.spawn_player("xuid-1").await.unwrap();
