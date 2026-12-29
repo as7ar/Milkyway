@@ -5,10 +5,10 @@ use crate::{BlockStateId, WorldError, MAX_BLOCK_PALETTE_ENTRIES, SUB_CHUNK_VOLUM
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BlockStorage {
     pub(super) palette: Vec<BlockStateId>,
-    palette_lookup: HashMap<BlockStateId, u16>,
+    pub(super) palette_lookup: HashMap<BlockStateId, u16>,
     pub(super) bits_per_block: u8,
     pub(super) words: Vec<u64>,
-    non_air_blocks: usize,
+    pub(super) non_air_blocks: usize,
 }
 
 impl Default for BlockStorage {
