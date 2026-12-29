@@ -408,6 +408,18 @@ async fn run_login_exchange(
             return Ok(());
         }
     };
+    if i32::try_from(version.number()).ok() != Some(login.client_network_version) {
+        send_disconnect(
+            connection,
+            version,
+            8,
+            "Login protocol version does not match the negotiated version.",
+            Some(&compression),
+        )
+        .await?;
+        return Ok(());
+    }
+
     let authenticated = match authenticate_login(
         &login,
         connection.identity(),
@@ -1450,6 +1462,70 @@ mod tests {
         assert_eq!(
             disconnect.messages.unwrap().message,
             "Authentication and resource pack negotiation succeeded, but world initialization is not implemented yet."
+        );
+
+        client.close().await;
+        shutdown.send(true).unwrap();
+        timeout(Duration::from_secs(5), task)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn rejects_login_with_a_protocol_version_different_from_network_settings() {
+        let directory = tempdir().unwrap();
+        let config = ServerConfig::new(network_config(
+            directory.path().join("server_identity_key.pem"),
+        ));
+        let runtime = ServerRuntime::bind(config).await.unwrap();
+        let addr = runtime.local_addr();
+        let (shutdown, shutdown_rx) = watch::channel(false);
+        let task = tokio::spawn(runtime.run(shutdown_rx));
+        let client = connect(addr, "milkyway-runtime-version-mismatch").await;
+
+        let version = ProtocolVersion::V1_26_60;
+        let request = encode_packet(
+            &RequestNetworkSettingsPacket {
+                client_network_version: version.number() as i32,
+            },
+            version,
+        )
+        .unwrap();
+        client.send(&request).await.unwrap();
+        let _settings = timeout(Duration::from_secs(5), client.recv())
+            .await
+            .unwrap()
+            .unwrap();
+
+        let compression =
+            BatchCompression::negotiated(PacketCompressionAlgorithm::Zlib, 256);
+        let login = LoginPacket {
+            client_network_version: ProtocolVersion::V1_26_70.number() as i32,
+            tokens: milkyway_protocol::bedrock::LoginTokens {
+                identity: "{}".to_owned(),
+                client: String::new(),
+            },
+        };
+        let login_batch = encode_packet(&login, version).unwrap();
+        client.send(&compression.encode(&login_batch).unwrap()).await.unwrap();
+
+        let response = timeout(Duration::from_secs(5), client.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let batch = BedrockBatch::decode(
+            &compression.decode(&response.payload).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(batch.packets()[0].id, DisconnectPacket::ID as u16);
+        let mut reader = Reader::new(&batch.packets()[0].payload);
+        let disconnect = DisconnectPacket::decode_payload(version, &mut reader).unwrap();
+        assert_eq!(disconnect.reason, 8);
+        assert_eq!(
+            disconnect.messages.unwrap().message,
+            "Login protocol version does not match the negotiated version."
         );
 
         client.close().await;
