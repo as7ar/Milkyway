@@ -356,7 +356,7 @@ impl SubChunk {
         palette_lookup.insert(BlockStateId::AIR, 0u16);
         let mut indices = vec![0u16; SUB_CHUNK_VOLUME];
 
-        for network_index in 0..SUB_CHUNK_VOLUME {
+        for (network_index, palette_slot) in indices.iter_mut().enumerate() {
             let local_x = (network_index / 256) as u8;
             let local_z = ((network_index / 16) % 16) as u8;
             let local_y = (network_index % 16) as u8;
@@ -374,7 +374,7 @@ impl SubChunk {
                     index
                 }
             };
-            indices[network_index] = palette_index;
+            *palette_slot = palette_index;
         }
 
         let mut runtime_palette = Vec::with_capacity(palette.len());
@@ -550,7 +550,7 @@ impl ChunkColumn {
             for section_y in min_section_y..=highest {
                 match self.sections.get(&section_y) {
                     Some(section) => data.extend_from_slice(
-                        &section.encode_network(|state| resolve_runtime_id(state))?,
+                        &section.encode_network(&mut resolve_runtime_id)?,
                     ),
                     None => data.extend_from_slice(&[9, 0, section_y as u8]),
                 }
@@ -586,7 +586,7 @@ impl ChunkColumn {
     {
         self.sections
             .values()
-            .map(|section| section.encode_network(|state| resolve_runtime_id(state)))
+            .map(|section| section.encode_network(&mut resolve_runtime_id))
             .collect()
     }
 

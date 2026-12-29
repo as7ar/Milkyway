@@ -50,7 +50,7 @@ impl WorldStorage {
         root: impl Into<PathBuf>,
         max_chunk_bytes: usize,
     ) -> Result<Self, StorageError> {
-        if max_chunk_bytes < 27 || max_chunk_bytes > DEFAULT_MAX_CHUNK_FILE_BYTES {
+        if !(27..=DEFAULT_MAX_CHUNK_FILE_BYTES).contains(&max_chunk_bytes) {
             return Err(StorageError::InvalidFormat(
                 "chunk file limit must be between 27 bytes and 2 MiB",
             ));

@@ -15,4 +15,3 @@ milkyway-protocol = { path = "crates/milkyway-protocol" }
 milkyway-network = { path = "crates/milkyway-network" }
 milkyway-scheduler = { path = "crates/milkyway-scheduler" }
 milkyway-world = { path = "crates/milkyway-world" }
-milkyway = { path = "crates/milkyway" }
