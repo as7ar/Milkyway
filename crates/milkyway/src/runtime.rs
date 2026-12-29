@@ -1507,7 +1507,7 @@ mod tests {
                 client: String::new(),
             },
         };
-        let login_batch = encode_packet(&login, version).unwrap();
+        let login_batch = encode_packet(&login, ProtocolVersion::V1_26_70).unwrap();
         client.send(&compression.encode(&login_batch).unwrap()).await.unwrap();
 
         let response = timeout(Duration::from_secs(5), client.recv())
