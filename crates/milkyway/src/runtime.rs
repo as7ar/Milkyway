@@ -1089,6 +1089,52 @@ mod tests {
     }
 
     #[test]
+    fn rejects_login_from_an_untrusted_identity_provider() {
+        let (login, mut identity, verifier) = authenticated_login_fixture();
+        identity.domain = "https://identity.attacker.invalid".to_owned();
+        assert_eq!(
+            authenticate_login(&login, Some(&identity), Some(&verifier)).unwrap_err(),
+            "Client identity provider is not trusted."
+        );
+    }
+
+    #[test]
+    fn rejects_guest_authentication_envelopes() {
+        let (mut login, identity, verifier) = authenticated_login_fixture();
+        let mut envelope: serde_json::Value =
+            serde_json::from_str(&login.tokens.identity).unwrap();
+        envelope["AuthenticationType"] = serde_json::Value::from(1);
+        login.tokens.identity = envelope.to_string();
+        assert_eq!(
+            authenticate_login(&login, Some(&identity), Some(&verifier)).unwrap_err(),
+            "Only full authenticated Bedrock accounts are supported."
+        );
+    }
+
+    #[test]
+    fn rejects_login_token_with_a_different_display_name() {
+        let (mut login, identity, _) = authenticated_login_fixture();
+        let auth_key = SigningKey::generate();
+        let claims = serde_json::json!({
+            "xid": "2535400000000042",
+            "xname": "DifferentName",
+            "cpk": identity.claims["cpk"].clone(),
+            "iss": MOJANG_ISSUER,
+            "aud": MOJANG_AUDIENCE,
+            "exp": unix_now() + 3600,
+        });
+        let verifier = JwkSetVerifier::new()
+            .with_key(None, auth_key.verifying_key())
+            .with_issuer(MOJANG_ISSUER)
+            .with_audience(MOJANG_AUDIENCE);
+        replace_login_game_token(&mut login, sign_jwt(&auth_key, &claims));
+        assert_eq!(
+            authenticate_login(&login, Some(&identity), Some(&verifier)).unwrap_err(),
+            "Login token display name does not match the signaling identity."
+        );
+    }
+
+    #[test]
     fn rejects_login_token_with_a_different_client_public_key() {
         let (mut login, identity, _) = authenticated_login_fixture();
         let other_key = SigningKey::generate();
