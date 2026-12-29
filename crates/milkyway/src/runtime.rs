@@ -1065,19 +1065,20 @@ async fn run_play_session(
                             return Ok(());
                         }
                     };
+                    send_chunk_publisher_update(
+                        connection,
+                        movement.position,
+                        version,
+                        compression,
+                    )
+                    .await?;
+
                     let center = ChunkStreamState::center(movement.position);
                     if center != chunk_stream.center {
                         let chunks = config
                             .game_world
                             .chunk_packets_around(movement.position, PLAYER_CHUNK_VIEW_RADIUS)
                             .await?;
-                        send_chunk_publisher_update(
-                            connection,
-                            movement.position,
-                            version,
-                            compression,
-                        )
-                        .await?;
                         for chunk_packet in chunk_stream.advance(movement.position, chunks) {
                             send_packet(connection, &chunk_packet, version, Some(compression))
                                 .await?;
