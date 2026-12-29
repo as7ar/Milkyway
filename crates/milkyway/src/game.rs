@@ -154,15 +154,18 @@ impl GameWorld {
         position: Vec3,
         radius: i32,
     ) -> Result<Vec<LevelChunkPacket>, GameWorldError> {
-        if !(0..=4).contains(&radius) || !position.x.is_finite() || !position.z.is_finite() {
+        if !(0..=4).contains(&radius) {
             return Err(GameWorldError::InvalidChunkRadius);
+        }
+        if !position.x.is_finite() || !position.z.is_finite() {
+            return Err(GameWorldError::InvalidMovement);
         }
         let block_x = position.x.floor();
         let block_z = position.z.floor();
         if block_x < i32::MIN as f32
-            || block_x > i32::MAX as f32
+            || block_x >= i32::MAX as f32
             || block_z < i32::MIN as f32
-            || block_z > i32::MAX as f32
+            || block_z >= i32::MAX as f32
         {
             return Err(GameWorldError::InvalidMovement);
         }
@@ -301,6 +304,11 @@ impl GameWorld {
         Ok(false)
     }
 
+    pub async fn spawn_chunk_packet(&self) -> Result<LevelChunkPacket, GameWorldError> {
+        let position = self.ensure_spawn_chunk().await?;
+        self.encode_chunk_packet(position).await
+    }
+
     pub async fn ensure_spawn_chunk(&self) -> Result<ChunkPos, GameWorldError> {
         let position = self.world.settings().spawn.chunk_pos();
         self.world.generate_chunk(&self.generator, position).await?;
@@ -319,7 +327,7 @@ mod tests {
             seed: 42,
             dimension: Dimension::Overworld,
             spawn: BlockPos::new(0, 64, 0),
-            max_loaded_chunks: 8,
+            max_loaded_chunks: 64,
         })
         .unwrap()
     }
