@@ -4,6 +4,7 @@ mod chunks;
 mod compression;
 mod packet;
 mod packets;
+mod player_auth_input;
 mod resource_packs;
 mod start_game;
 mod version;
@@ -19,8 +20,9 @@ pub use packet::{
     BedrockPacketCodec, PacketDescriptor, PacketDirection, PacketRegistry,
     CLIENT_TO_SERVER_HANDSHAKE_PACKET_ID, DISCONNECT_PACKET_ID, LOGIN_PACKET_ID,
     NETWORK_SETTINGS_PACKET_ID, PLAY_STATUS_PACKET_ID, REQUEST_NETWORK_SETTINGS_PACKET_ID,
-    SERVER_TO_CLIENT_HANDSHAKE_PACKET_ID,
+    SERVER_TO_CLIENT_HANDSHAKE_PACKET_ID, PLAYER_AUTH_INPUT_PACKET_ID,
 };
+pub use player_auth_input::{PlayerAuthInputPacket, PlayerAuthVec2, PlayerAuthVec3, MAX_PLAYER_AUTH_INPUT_FLAGS};
 pub use packets::{
     ClientToServerHandshakePacket, DisconnectMessages, DisconnectPacket, LoginAuthenticationType,
     LoginIdentityEnvelope, LoginPacket, LoginTokens, NetworkSettingsPacket,

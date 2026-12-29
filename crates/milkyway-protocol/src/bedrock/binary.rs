@@ -18,6 +18,7 @@ pub enum CodecError {
     UnsupportedProtocolVersion(u32),
     TrailingBytes(usize),
     InvalidPacketFields(&'static str),
+    UnsupportedPacketFeature(&'static str),
     InvalidJson,
     InvalidLoginEnvelope(&'static str),
 }
@@ -53,6 +54,7 @@ impl fmt::Display for CodecError {
                 write!(f, "packet payload contains {length} trailing bytes")
             }
             Self::InvalidPacketFields(reason) => write!(f, "invalid packet fields: {reason}"),
+            Self::UnsupportedPacketFeature(feature) => write!(f, "unsupported packet feature: {feature}"),
             Self::InvalidJson => f.write_str("login identity contains invalid JSON"),
             Self::InvalidLoginEnvelope(reason) => {
                 write!(f, "invalid login identity envelope: {reason}")
