@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use milkyway_protocol::bedrock::LevelChunkPacket;
 use milkyway_entity::{
-    Entity, EntityError, EntityId, EntityKind, EntityRegistry, EntityRuntimeId, Transform, Vec3,
+    Entity, EntityError, EntityId, EntityKind, EntityRegistry, EntityRuntimeId, Rotation, Transform, Vec3,
 };
 use milkyway_world::{
     BlockStateId, ChunkPos, FlatGenerator, FlatLayer, World, WorldError, WorldGenerationError,
@@ -14,6 +14,8 @@ use tokio::sync::RwLock;
 
 const PLAYER_ENTITY_KIND: EntityKind = EntityKind(1);
 const DEFAULT_MAX_ENTITIES: usize = 16_384;
+const PLAYER_HALF_WIDTH: f32 = 0.3;
+const PLAYER_HEIGHT: f32 = 1.8;
 
 #[derive(Debug, thiserror::Error)]
 pub enum GameWorldError {
@@ -31,6 +33,10 @@ pub enum GameWorldError {
     InvalidPlayerIdentity,
     #[error(transparent)]
     ChunkSerialization(#[from] milkyway_world::ChunkSerializationError),
+    #[error("requested player movement is invalid or exceeds the movement limit")]
+    InvalidMovement,
+    #[error("chunk streaming radius must be between zero and four")]
+    InvalidChunkRadius,
 }
 
 #[derive(Debug)]
@@ -143,8 +149,43 @@ impl GameWorld {
         self.entities.read().await.len()
     }
 
-    pub async fn spawn_chunk_packet(&self) -> Result<LevelChunkPacket, GameWorldError> {
-        let position = self.ensure_spawn_chunk().await?;
+    pub async fn chunk_packets_around(
+        &self,
+        position: Vec3,
+        radius: i32,
+    ) -> Result<Vec<LevelChunkPacket>, GameWorldError> {
+        if !(0..=4).contains(&radius) || !position.x.is_finite() || !position.z.is_finite() {
+            return Err(GameWorldError::InvalidChunkRadius);
+        }
+        let block_x = position.x.floor();
+        let block_z = position.z.floor();
+        if block_x < i32::MIN as f32
+            || block_x > i32::MAX as f32
+            || block_z < i32::MIN as f32
+            || block_z > i32::MAX as f32
+        {
+            return Err(GameWorldError::InvalidMovement);
+        }
+        let center = BlockPos::new(block_x as i32, 0, block_z as i32).chunk_pos();
+        let capacity = usize::try_from((radius * 2 + 1).pow(2)).unwrap_or(0);
+        let mut packets = Vec::with_capacity(capacity);
+        for z in -radius..=radius {
+            for x in -radius..=radius {
+                let chunk_position = ChunkPos::new(
+                    center.x.checked_add(x).ok_or(GameWorldError::InvalidMovement)?,
+                    center.z.checked_add(z).ok_or(GameWorldError::InvalidMovement)?,
+                );
+                self.world.generate_chunk(&self.generator, chunk_position).await?;
+                packets.push(self.encode_chunk_packet(chunk_position).await?);
+            }
+        }
+        Ok(packets)
+    }
+
+    async fn encode_chunk_packet(
+        &self,
+        position: ChunkPos,
+    ) -> Result<LevelChunkPacket, GameWorldError> {
         let chunk = self
             .world
             .get_chunk(position)
@@ -179,6 +220,85 @@ impl GameWorld {
             client_biome_update: true,
             ..LevelChunkPacket::default()
         })
+    }
+
+    pub async fn move_player_to(
+        &self,
+        xuid: &str,
+        requested: Vec3,
+        rotation: Rotation,
+        max_distance: f32,
+    ) -> Result<Vec3, GameWorldError> {
+        if !requested.x.is_finite()
+            || !requested.y.is_finite()
+            || !requested.z.is_finite()
+            || !rotation.pitch.is_finite()
+            || !rotation.yaw.is_finite()
+            || !max_distance.is_finite()
+            || max_distance <= 0.0
+        {
+            return Err(GameWorldError::InvalidMovement);
+        }
+
+        let mut players = self.players.write().await;
+        let entity_id = *players
+            .get(xuid)
+            .ok_or_else(|| GameWorldError::PlayerNotSpawned(xuid.to_owned()))?;
+        let mut entities = self.entities.write().await;
+        let entity = entities
+            .get_mut(entity_id)
+            .ok_or_else(|| GameWorldError::PlayerNotSpawned(xuid.to_owned()))?;
+        let current = entity.transform();
+        let dx = requested.x - current.position.x;
+        let dy = requested.y - current.position.y;
+        let dz = requested.z - current.position.z;
+        if dx.mul_add(dx, dy.mul_add(dy, dz * dz)) > max_distance * max_distance {
+            return Err(GameWorldError::InvalidMovement);
+        }
+
+        let mut position = current.position;
+        for (axis, delta) in [(0, dx), (1, dy), (2, dz)] {
+            let mut candidate = position;
+            match axis {
+                0 => candidate.x += delta,
+                1 => candidate.y += delta,
+                _ => candidate.z += delta,
+            }
+            if !self.collides(candidate).await? {
+                position = candidate;
+            }
+        }
+
+        entity.set_transform(Transform::new(
+            position,
+            rotation,
+            Vec3::new(0.0, 0.0, 0.0),
+        ))?;
+        Ok(position)
+    }
+
+    async fn collides(&self, position: Vec3) -> Result<bool, GameWorldError> {
+        let min_x = (position.x - PLAYER_HALF_WIDTH).floor() as i32;
+        let max_x = (position.x + PLAYER_HALF_WIDTH).floor() as i32;
+        let min_y = position.y.floor() as i32;
+        let max_y = (position.y + PLAYER_HEIGHT - f32::EPSILON).floor() as i32;
+        let min_z = (position.z - PLAYER_HALF_WIDTH).floor() as i32;
+        let max_z = (position.z + PLAYER_HALF_WIDTH).floor() as i32;
+        for y in min_y..=max_y {
+            if !self.world.settings().dimension.contains_y(y) {
+                return Ok(true);
+            }
+            for z in min_z..=max_z {
+                for x in min_x..=max_x {
+                    if self.world.get_block(BlockPos::new(x, y, z)).await?
+                        != BlockStateId::AIR
+                    {
+                        return Ok(true);
+                    }
+                }
+            }
+        }
+        Ok(false)
     }
 
     pub async fn ensure_spawn_chunk(&self) -> Result<ChunkPos, GameWorldError> {
