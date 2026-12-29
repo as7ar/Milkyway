@@ -1003,6 +1003,131 @@ mod tests {
     use tempfile::tempdir;
     use tokio::time::timeout;
 
+    fn authenticated_login_fixture() -> (LoginPacket, ClientIdentity, JwkSetVerifier) {
+        let auth_key = SigningKey::generate();
+        let client_key = SigningKey::generate();
+        let claims = serde_json::json!({
+            "xid": "2535400000000042",
+            "xname": "MilkyWayTest",
+            "cpk": client_key.verifying_key().to_jwk(),
+            "iss": MOJANG_ISSUER,
+            "aud": MOJANG_AUDIENCE,
+            "exp": unix_now() + 3600,
+        });
+        let game_server_token = sign_jwt(&auth_key, &claims);
+        let client_token = sign_jwt(
+            &client_key,
+            &serde_json::json!({ "exp": unix_now() + 3600 }),
+        );
+        let identity_envelope = serde_json::json!({
+            "AuthenticationType": 0,
+            "Token": game_server_token,
+            "Certificate": serde_json::json!({ "chain": [] }).to_string(),
+        });
+        let login = LoginPacket {
+            client_network_version: 2225,
+            tokens: milkyway_protocol::bedrock::LoginTokens {
+                identity: identity_envelope.to_string(),
+                client: client_token,
+            },
+        };
+        let identity = ClientIdentity {
+            domain: MOJANG_ISSUER.to_owned(),
+            claims,
+            public_key: client_key.verifying_key(),
+        };
+        let verifier = JwkSetVerifier::new()
+            .with_key(None, auth_key.verifying_key())
+            .with_issuer(MOJANG_ISSUER)
+            .with_audience(MOJANG_AUDIENCE);
+        (login, identity, verifier)
+    }
+
+    fn replace_login_game_token(
+        login: &mut LoginPacket,
+        token: String,
+    ) {
+        let mut envelope: serde_json::Value =
+            serde_json::from_str(&login.tokens.identity).unwrap();
+        envelope["Token"] = serde_json::Value::String(token);
+        login.tokens.identity = envelope.to_string();
+    }
+
+    #[test]
+    fn authenticates_login_only_when_signaling_and_login_identities_match() {
+        let (login, identity, verifier) = authenticated_login_fixture();
+        let authenticated =
+            authenticate_login(&login, Some(&identity), Some(&verifier)).unwrap();
+        assert_eq!(authenticated.xuid, "2535400000000042");
+        assert_eq!(authenticated.display_name.as_deref(), Some("MilkyWayTest"));
+    }
+
+    #[test]
+    fn rejects_login_token_with_a_different_client_public_key() {
+        let (mut login, identity, verifier) = authenticated_login_fixture();
+        let other_key = SigningKey::generate();
+        let claims = serde_json::json!({
+            "xid": "2535400000000042",
+            "xname": "MilkyWayTest",
+            "cpk": other_key.verifying_key().to_jwk(),
+            "iss": MOJANG_ISSUER,
+            "aud": MOJANG_AUDIENCE,
+            "exp": unix_now() + 3600,
+        });
+        let auth_key = SigningKey::generate();
+        // A verifier with the new signing key ensures this reaches the identity-binding check.
+        let token = sign_jwt(&auth_key, &claims);
+        let verifier = JwkSetVerifier::new()
+            .with_key(None, auth_key.verifying_key())
+            .with_issuer(MOJANG_ISSUER)
+            .with_audience(MOJANG_AUDIENCE);
+        replace_login_game_token(&mut login, token);
+        assert_eq!(
+            authenticate_login(&login, Some(&identity), Some(&verifier)).unwrap_err(),
+            "Login token does not match the authenticated signaling identity."
+        );
+        drop(verifier);
+        drop(other_key);
+        drop(verifier);
+    }
+
+    #[test]
+    fn rejects_login_token_for_a_different_xbox_account() {
+        let (mut login, identity, _) = authenticated_login_fixture();
+        let auth_key = SigningKey::generate();
+        let claims = serde_json::json!({
+            "xid": "2535400000000099",
+            "xname": "MilkyWayTest",
+            "cpk": identity.claims["cpk"],
+            "iss": MOJANG_ISSUER,
+            "aud": MOJANG_AUDIENCE,
+            "exp": unix_now() + 3600,
+        });
+        let verifier = JwkSetVerifier::new()
+            .with_key(None, auth_key.verifying_key())
+            .with_issuer(MOJANG_ISSUER)
+            .with_audience(MOJANG_AUDIENCE);
+        replace_login_game_token(&mut login, sign_jwt(&auth_key, &claims));
+        assert_eq!(
+            authenticate_login(&login, Some(&identity), Some(&verifier)).unwrap_err(),
+            "Login token belongs to a different Xbox account."
+        );
+    }
+
+    #[test]
+    fn rejects_client_data_jwt_signed_by_another_key() {
+        let (mut login, identity, verifier) = authenticated_login_fixture();
+        let other_key = SigningKey::generate();
+        login.tokens.client = sign_jwt(
+            &other_key,
+            &serde_json::json!({ "exp": unix_now() + 3600 }),
+        );
+        assert_eq!(
+            authenticate_login(&login, Some(&identity), Some(&verifier)).unwrap_err(),
+            "Client-data JWT signature is invalid."
+        );
+    }
+
     fn network_config(identity_path: std::path::PathBuf) -> NetworkConfig {
         let mut network = NetworkConfig::new(
             "127.0.0.1:0".parse::<SocketAddr>().unwrap(),
