@@ -1,5 +1,5 @@
 use std::env;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -8,6 +8,8 @@ use tokio::sync::watch;
 
 struct Arguments {
     bind_address: SocketAddr,
+    udp_bind_address: SocketAddr,
+    public_ips: Vec<IpAddr>,
     identity_path: PathBuf,
     allow_unauthenticated: bool,
 }
@@ -16,6 +18,8 @@ fn parse_arguments(args: impl IntoIterator<Item = String>) -> Result<Option<Argu
     let mut bind_address = "0.0.0.0:19132"
         .parse()
         .expect("the default bind address is valid");
+    let mut udp_bind_address = None;
+    let mut public_ips = Vec::new();
     let mut identity_path = PathBuf::from("data/nethernet/server_identity_key.pem");
     let mut allow_unauthenticated = false;
     let mut args = args.into_iter();
@@ -31,6 +35,26 @@ fn parse_arguments(args: impl IntoIterator<Item = String>) -> Result<Option<Argu
                     .parse()
                     .map_err(|_| format!("invalid bind address: {value}"))?;
             }
+            "--udp-bind" => {
+                let value = args
+                    .next()
+                    .ok_or_else(|| "--udp-bind requires an IP:PORT value".to_owned())?;
+                udp_bind_address = Some(
+                    value
+                        .parse()
+                        .map_err(|_| format!("invalid UDP bind address: {value}"))?,
+                );
+            }
+            "--public-ip" => {
+                let value = args
+                    .next()
+                    .ok_or_else(|| "--public-ip requires an IP address".to_owned())?;
+                public_ips.push(
+                    value
+                        .parse()
+                        .map_err(|_| format!("invalid public IP address: {value}"))?,
+                );
+            }
             "--identity" => {
                 identity_path = PathBuf::from(
                     args.next()
@@ -42,8 +66,14 @@ fn parse_arguments(args: impl IntoIterator<Item = String>) -> Result<Option<Argu
         }
     }
 
+    let udp_bind_address = udp_bind_address.unwrap_or_else(|| {
+        SocketAddr::new(bind_address.ip(), bind_address.port())
+    });
+
     Ok(Some(Arguments {
         bind_address,
+        udp_bind_address,
+        public_ips,
         identity_path,
         allow_unauthenticated,
     }))
@@ -56,7 +86,10 @@ fn print_help() {
 Usage: milkyway [OPTIONS]
 
 Options:
-  --bind <IP:PORT>   Signaling bind address [default: 0.0.0.0:19132]
+  --bind <IP:PORT>   HTTP signaling bind address [default: 0.0.0.0:19132]
+  --udp-bind <IP:PORT>
+                     WebRTC UDP bind address [default: same IP and port as --bind]
+  --public-ip <IP>   Public IP advertised in WebRTC ICE candidates (repeatable)
   --identity <PATH>  Server identity PEM path
                      [default: data/nethernet/server_identity_key.pem]
   --allow-unauthenticated
@@ -100,11 +133,13 @@ async fn main() -> ExitCode {
         eprintln!("WARNING: transport identity verification is disabled for local testing.");
     }
 
-    let config = ServerConfig::from_bind_address(
+    let mut config = ServerConfig::from_bind_address(
         arguments.bind_address,
         arguments.identity_path,
         arguments.allow_unauthenticated,
     );
+    config.network.transport.udp_bind_addrs = vec![arguments.udp_bind_address];
+    config.network.transport.public_ips = arguments.public_ips;
     let server = match ServerRuntime::bind(config).await {
         Ok(server) => server,
         Err(error) => {
@@ -113,7 +148,8 @@ async fn main() -> ExitCode {
         }
     };
 
-    println!("MilkyWay server listening on {}", server.local_addr());
+    println!("MilkyWay signaling listening on {}", server.local_addr());
+    println!("MilkyWay WebRTC UDP bound to {}", arguments.udp_bind_address);
 
     let (shutdown, shutdown_receiver) = watch::channel(false);
     let mut server_task = tokio::spawn(server.run(shutdown_receiver));
@@ -142,6 +178,8 @@ mod tests {
         let arguments = parse_arguments(Vec::<String>::new()).unwrap().unwrap();
 
         assert_eq!(arguments.bind_address, "0.0.0.0:19132".parse::<SocketAddr>().unwrap());
+        assert_eq!(arguments.udp_bind_address, "0.0.0.0:19132".parse::<SocketAddr>().unwrap());
+        assert!(arguments.public_ips.is_empty());
         assert_eq!(
             arguments.identity_path,
             PathBuf::from("data/nethernet/server_identity_key.pem")
@@ -154,6 +192,10 @@ mod tests {
         let arguments = parse_arguments([
             "--bind".to_owned(),
             "127.0.0.1:19132".to_owned(),
+            "--udp-bind".to_owned(),
+            "0.0.0.0:19133".to_owned(),
+            "--public-ip".to_owned(),
+            "203.0.113.10".to_owned(),
             "--identity".to_owned(),
             "test/server.pem".to_owned(),
             "--allow-unauthenticated".to_owned(),
@@ -162,6 +204,8 @@ mod tests {
         .unwrap();
 
         assert_eq!(arguments.bind_address, "127.0.0.1:19132".parse::<SocketAddr>().unwrap());
+        assert_eq!(arguments.udp_bind_address, "0.0.0.0:19133".parse::<SocketAddr>().unwrap());
+        assert_eq!(arguments.public_ips, vec!["203.0.113.10".parse::<IpAddr>().unwrap()]);
         assert_eq!(arguments.identity_path, PathBuf::from("test/server.pem"));
         assert!(arguments.allow_unauthenticated);
     }
@@ -170,6 +214,10 @@ mod tests {
     fn rejects_invalid_or_incomplete_arguments() {
         assert!(parse_arguments(["--bind".to_owned()]).is_err());
         assert!(parse_arguments(["--bind".to_owned(), "invalid".to_owned()]).is_err());
+        assert!(parse_arguments(["--udp-bind".to_owned()]).is_err());
+        assert!(parse_arguments(["--udp-bind".to_owned(), "invalid".to_owned()]).is_err());
+        assert!(parse_arguments(["--public-ip".to_owned()]).is_err());
+        assert!(parse_arguments(["--public-ip".to_owned(), "invalid".to_owned()]).is_err());
         assert!(parse_arguments(["--unknown".to_owned()]).is_err());
     }
 
