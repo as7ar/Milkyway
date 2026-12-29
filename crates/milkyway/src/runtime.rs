@@ -871,6 +871,97 @@ async fn run_login_exchange(
         send_packet(connection, &chunk_packet, version, Some(&compression)).await?;
     }
 
+    let Some(initialized_message) = receive_message_or_disconnect(
+        connection,
+        shutdown,
+        config.idle_timeout,
+        version,
+        Some(&compression),
+        "Timed out waiting for SetLocalPlayerAsInitialized.",
+    )
+    .await?
+    else {
+        return Ok(());
+    };
+    if initialized_message.channel != Channel::Reliable {
+        send_disconnect(
+            connection,
+            version,
+            49,
+            "Expected SetLocalPlayerAsInitialized on the reliable channel.",
+            Some(&compression),
+        )
+        .await?;
+        return Ok(());
+    }
+
+    let initialized_payload = match compression.decode(&initialized_message.payload) {
+        Ok(payload) => payload,
+        Err(_) => {
+            send_disconnect(
+                connection,
+                version,
+                49,
+                "Invalid compressed player initialization packet.",
+                Some(&compression),
+            )
+            .await?;
+            return Ok(());
+        }
+    };
+    let initialized_batch = match BedrockBatch::decode(&initialized_payload) {
+        Ok(batch) => batch,
+        Err(_) => {
+            send_disconnect(
+                connection,
+                version,
+                49,
+                "Invalid player initialization packet batch.",
+                Some(&compression),
+            )
+            .await?;
+            return Ok(());
+        }
+    };
+    if initialized_batch.packets().len() != 1 || initialized_batch.packets()[0].id != 113 {
+        send_disconnect(
+            connection,
+            version,
+            49,
+            "Expected SetLocalPlayerAsInitialized after world initialization.",
+            Some(&compression),
+        )
+        .await?;
+        return Ok(());
+    }
+
+    let mut initialized_reader = Reader::new(&initialized_batch.packets()[0].payload);
+    let initialized_runtime_id = match initialized_reader.read_var_u64() {
+        Ok(runtime_id) if initialized_reader.is_empty() => runtime_id,
+        _ => {
+            send_disconnect(
+                connection,
+                version,
+                49,
+                "Invalid SetLocalPlayerAsInitialized packet.",
+                Some(&compression),
+            )
+            .await?;
+            return Ok(());
+        }
+    };
+    if initialized_runtime_id != player.runtime_id().0 {
+        send_disconnect(
+            connection,
+            version,
+            49,
+            "SetLocalPlayerAsInitialized referenced an unknown player.",
+            Some(&compression),
+        )
+        .await?;
+        return Ok(());
+    }
+
     send_packet(
         connection,
         &PlayStatusPacket {
@@ -1870,23 +1961,56 @@ mod tests {
             .await
             .unwrap();
 
-        let disconnect_message = timeout(Duration::from_secs(5), client.recv())
+        let start_game_message = timeout(Duration::from_secs(5), client.recv())
             .await
             .unwrap()
             .unwrap();
-        let disconnect_batch =
-            BedrockBatch::decode(&compression.decode(&disconnect_message.payload).unwrap())
-                .unwrap();
+        let start_game_batch =
+            BedrockBatch::decode(&compression.decode(&start_game_message.payload).unwrap()).unwrap();
+        assert_eq!(start_game_batch.packets()[0].id, StartGamePacket::ID as u16);
+
+        let publisher_message = timeout(Duration::from_secs(5), client.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let publisher_batch =
+            BedrockBatch::decode(&compression.decode(&publisher_message.payload).unwrap()).unwrap();
         assert_eq!(
-            disconnect_batch.packets()[0].id,
-            DisconnectPacket::ID as u16
+            publisher_batch.packets()[0].id,
+            NetworkChunkPublisherUpdatePacket::ID as u16
         );
-        let mut reader = Reader::new(&disconnect_batch.packets()[0].payload);
-        let disconnect = DisconnectPacket::decode_payload(version, &mut reader).unwrap();
-        assert_eq!(disconnect.reason, 46);
+
+        for _ in 0..25 {
+            let chunk_message = timeout(Duration::from_secs(5), client.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            let chunk_batch =
+                BedrockBatch::decode(&compression.decode(&chunk_message.payload).unwrap()).unwrap();
+            assert_eq!(chunk_batch.packets()[0].id, LevelChunkPacket::ID as u16);
+        }
+
+        let initialized = BedrockBatch::from_packets(vec![
+            BedrockPacket::new(113, vec![1]).unwrap(),
+        ])
+        .encode()
+        .unwrap();
+        client
+            .send(&compression.encode(&initialized).unwrap())
+            .await
+            .unwrap();
+
+        let spawn_message = timeout(Duration::from_secs(5), client.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let spawn_batch =
+            BedrockBatch::decode(&compression.decode(&spawn_message.payload).unwrap()).unwrap();
+        assert_eq!(spawn_batch.packets()[0].id, PlayStatusPacket::ID as u16);
+        let mut reader = Reader::new(&spawn_batch.packets()[0].payload);
         assert_eq!(
-            disconnect.messages.unwrap().message,
-            "Authentication and resource pack negotiation succeeded, but world initialization is not implemented yet."
+            PlayStatusPacket::decode_payload(version, &mut reader).unwrap().status,
+            PlayStatus::PlayerSpawn
         );
 
         client.close().await;
