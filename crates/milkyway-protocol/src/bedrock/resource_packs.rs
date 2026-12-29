@@ -176,7 +176,6 @@ pub struct ResourcePackStackPacket {
     pub editor_pack_types: u8,
 }
 
-
 impl BedrockPacketCodec for ResourcePackStackPacket {
     const ID: u32 = RESOURCE_PACK_STACK_PACKET_ID;
 

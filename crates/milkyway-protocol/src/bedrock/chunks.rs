@@ -19,7 +19,6 @@ pub struct LevelChunkPacket {
     pub client_biome_update: bool,
 }
 
-
 impl BedrockPacketCodec for LevelChunkPacket {
     const ID: u32 = LEVEL_CHUNK_PACKET_ID;
 
