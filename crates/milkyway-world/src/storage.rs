@@ -7,7 +7,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::Mutex;
 
 use super::{
-    BlockPos, BlockStateId, BlockStorage, ChunkColumn, ChunkPos, SubChunk,
+    BlockStateId, BlockStorage, ChunkColumn, ChunkPos, SubChunk,
     MAX_BLOCK_PALETTE_ENTRIES,
 };
 

@@ -1077,7 +1077,7 @@ mod tests {
 
     #[test]
     fn rejects_login_token_with_a_different_client_public_key() {
-        let (mut login, identity, verifier) = authenticated_login_fixture();
+        let (mut login, identity, _) = authenticated_login_fixture();
         let other_key = SigningKey::generate();
         let claims = serde_json::json!({
             "xid": "2535400000000042",
