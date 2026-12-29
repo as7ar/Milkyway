@@ -99,6 +99,15 @@ impl PlayerSessionRegistry {
         self.sessions.write().await.remove(xuid)
     }
 
+    pub async fn remove_connection(&self, network_id: &str) -> Option<PlayerSession> {
+        let mut sessions = self.sessions.write().await;
+        let xuid = sessions
+            .iter()
+            .find(|(_, session)| session.network_id() == network_id)
+            .map(|(xuid, _)| xuid.clone())?;
+        sessions.remove(&xuid)
+    }
+
     pub async fn len(&self) -> usize {
         self.sessions.read().await.len()
     }
