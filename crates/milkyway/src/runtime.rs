@@ -1618,6 +1618,122 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn disconnects_when_client_handshake_times_out() {
+        let directory = tempdir().unwrap();
+        let auth_key = SigningKey::generate();
+        let client_key = SigningKey::generate();
+        let claims = serde_json::json!({
+            "xid": "2535400000000042",
+            "xname": "MilkyWayTimeout",
+            "cpk": client_key.verifying_key().to_jwk(),
+            "iss": MOJANG_ISSUER,
+            "aud": MOJANG_AUDIENCE,
+            "exp": unix_now() + 3600,
+        });
+        let game_server_token = sign_jwt(&auth_key, &claims);
+        let credentials = ClientCredentials::new(
+            MOJANG_ISSUER.trim_end_matches('/'),
+            game_server_token.clone(),
+            client_key.clone(),
+        );
+
+        let mut config = ServerConfig::new(network_config(
+            directory.path().join("server_identity_key.pem"),
+        ));
+        config.idle_timeout = Duration::from_millis(100);
+        config.network.transport.client_auth = ClientAuth::Required(Arc::new(
+            JwkSetVerifier::new().with_key(None, auth_key.verifying_key()),
+        ));
+        let runtime = ServerRuntime::bind(config).await.unwrap();
+        let addr = runtime.local_addr();
+        let (shutdown, shutdown_rx) = watch::channel(false);
+        let task = tokio::spawn(runtime.run(shutdown_rx));
+        let client = connect_authenticated(
+            addr,
+            "milkyway-runtime-handshake-timeout",
+            credentials,
+        )
+        .await;
+
+        let version = ProtocolVersion::V1_26_60;
+        let request = encode_packet(
+            &RequestNetworkSettingsPacket {
+                client_network_version: version.number() as i32,
+            },
+            version,
+        )
+        .unwrap();
+        client.send(&request).await.unwrap();
+        let _settings = timeout(Duration::from_secs(5), client.recv())
+            .await
+            .unwrap()
+            .unwrap();
+
+        let compression =
+            BatchCompression::negotiated(PacketCompressionAlgorithm::Zlib, 1);
+        let client_token = sign_jwt(
+            &client_key,
+            &serde_json::json!({ "exp": unix_now() + 3600 }),
+        );
+        let identity_envelope = serde_json::json!({
+            "AuthenticationType": 0,
+            "Token": game_server_token,
+            "Certificate": serde_json::json!({ "chain": [] }).to_string(),
+        });
+        let login = LoginPacket {
+            client_network_version: version.number() as i32,
+            tokens: milkyway_protocol::bedrock::LoginTokens {
+                identity: identity_envelope.to_string(),
+                client: client_token,
+            },
+        };
+        let login_batch = encode_packet(&login, version).unwrap();
+        client
+            .send(&compression.encode(&login_batch).unwrap())
+            .await
+            .unwrap();
+
+        let handshake = timeout(Duration::from_secs(5), client.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let handshake_batch =
+            BedrockBatch::decode(&compression.decode(&handshake.payload).unwrap()).unwrap();
+        assert_eq!(
+            handshake_batch.packets()[0].id,
+            ServerToClientHandshakePacket::ID as u16
+        );
+
+        let disconnect_message = timeout(Duration::from_secs(5), client.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let disconnect_batch = BedrockBatch::decode(
+            &compression.decode(&disconnect_message.payload).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            disconnect_batch.packets()[0].id,
+            DisconnectPacket::ID as u16
+        );
+        let mut reader = Reader::new(&disconnect_batch.packets()[0].payload);
+        let disconnect = DisconnectPacket::decode_payload(version, &mut reader).unwrap();
+        assert_eq!(disconnect.reason, 32);
+        assert_eq!(
+            disconnect.messages.unwrap().message,
+            "Timed out waiting for ClientToServerHandshake."
+        );
+
+        client.close().await;
+        shutdown.send(true).unwrap();
+        timeout(Duration::from_secs(5), task)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+    }
+
+    #[tokio::test]
     async fn rejects_malformed_request_network_settings_packet() {
         let directory = tempdir().unwrap();
         let config = ServerConfig::new(network_config(
