@@ -508,4 +508,60 @@ mod tests {
         claims["exp"] = Value::from(1);
         assert!(validate_claims(&claims).is_err());
     }
+
+    fn current_unix_time() -> i64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64
+    }
+
+    fn valid_claims_at(now: i64) -> Value {
+        serde_json::json!({
+            "iss": MOJANG_ISSUER,
+            "aud": MOJANG_AUDIENCE,
+            "iat": now,
+            "exp": now + 3600,
+            "cpk": {}
+        })
+    }
+
+    #[test]
+    fn rejects_missing_issued_at_claim() {
+        let now = current_unix_time();
+        let mut claims = valid_claims_at(now);
+        claims.as_object_mut().unwrap().remove("iat");
+
+        assert!(validate_claims(&claims).is_err());
+    }
+
+    #[test]
+    fn rejects_issued_at_too_far_in_the_future() {
+        let now = current_unix_time();
+        let claims = valid_claims_at(now + CLOCK_SKEW_SECONDS + 1);
+
+        assert!(validate_claims(&claims).is_err());
+    }
+
+    #[test]
+    fn rejects_not_before_too_far_in_the_future() {
+        let now = current_unix_time();
+        let mut claims = valid_claims_at(now);
+        claims["nbf"] = Value::from(now + CLOCK_SKEW_SECONDS + 1);
+
+        assert!(validate_claims(&claims).is_err());
+    }
+
+    #[test]
+    fn accepts_audience_arrays_containing_the_expected_audience() {
+        let now = current_unix_time();
+        let mut claims = valid_claims_at(now);
+        claims["aud"] = serde_json::json!([
+            "api://another-service",
+            MOJANG_AUDIENCE
+        ]);
+
+        assert!(validate_claims(&claims).is_ok());
+    }
+
 }
