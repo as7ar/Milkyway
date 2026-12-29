@@ -413,6 +413,7 @@ fn crc32(bytes: &[u8]) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::BlockPos;
     use std::sync::atomic::AtomicU64;
 
     static TEST_SEQUENCE: AtomicU64 = AtomicU64::new(1);
