@@ -134,7 +134,7 @@ Compression framing is disabled before negotiation. After `NetworkSettings`, eac
 - [ ] Confirm packet-encryption behavior for NetherNet with a retail client.
 - [x] Implement version-aware resource-pack packet codecs and bounded no-pack negotiation; actual pack delivery remains pending.
 - [ ] Create and destroy player sessions safely.
-- [x] Handle invalid credentials, incompatible protocol versions, malformed initial packets, timeouts, and interrupted logins with explicit disconnect behavior.
+- [x] Handle invalid credentials, incompatible protocol versions, malformed initial packets, and timeouts with explicit disconnects; cancel pending sessions safely during shutdown.
 
 **Acceptance criteria**
 - A supported Bedrock client can complete authentication and reach the in-game state.
