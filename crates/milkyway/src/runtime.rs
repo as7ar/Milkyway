@@ -300,10 +300,23 @@ async fn run_login_exchange(
     }
 
     let mut reader = Reader::new(&batch.packets()[0].payload);
-    let request = RequestNetworkSettingsPacket::decode_payload(
+    let request = match RequestNetworkSettingsPacket::decode_payload(
         ProtocolVersion::V1_26_60,
         &mut reader,
-    )?;
+    ) {
+        Ok(request) => request,
+        Err(_) => {
+            send_disconnect(
+                connection,
+                ProtocolVersion::V1_26_60,
+                49,
+                "Invalid RequestNetworkSettings packet.",
+                None,
+            )
+            .await?;
+            return Ok(());
+        }
+    };
     let protocol_number = u32::try_from(request.client_network_version).ok();
     let Some(version) = protocol_number.and_then(ProtocolVersion::from_number) else {
         send_disconnect(
@@ -1556,6 +1569,49 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(timeout(Duration::from_secs(5), client.recv()).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn rejects_malformed_request_network_settings_packet() {
+        let directory = tempdir().unwrap();
+        let config = ServerConfig::new(network_config(
+            directory.path().join("server_identity_key.pem"),
+        ));
+        let runtime = ServerRuntime::bind(config).await.unwrap();
+        let addr = runtime.local_addr();
+        let (shutdown, shutdown_rx) = watch::channel(false);
+        let task = tokio::spawn(runtime.run(shutdown_rx));
+        let client = connect(addr, "milkyway-runtime-malformed-settings").await;
+
+        let malformed = BedrockBatch::from_packets(vec![
+            BedrockPacket::new(RequestNetworkSettingsPacket::ID as u16, Vec::new()).unwrap(),
+        ])
+        .encode()
+        .unwrap();
+        client.send(&malformed).await.unwrap();
+
+        let response = timeout(Duration::from_secs(5), client.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let batch = BedrockBatch::decode(&response.payload).unwrap();
+        assert_eq!(batch.packets()[0].id, DisconnectPacket::ID as u16);
+        let mut reader = Reader::new(&batch.packets()[0].payload);
+        let disconnect =
+            DisconnectPacket::decode_payload(ProtocolVersion::V1_26_60, &mut reader).unwrap();
+        assert_eq!(disconnect.reason, 49);
+        assert_eq!(
+            disconnect.messages.unwrap().message,
+            "Invalid RequestNetworkSettings packet."
+        );
+
+        client.close().await;
+        shutdown.send(true).unwrap();
+        timeout(Duration::from_secs(5), task)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
     }
 
     #[tokio::test]
