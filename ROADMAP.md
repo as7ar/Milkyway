@@ -147,11 +147,11 @@ The authenticated-login integration test exercises identity binding, client-data
 Implement in milkyway-world and milkyway-entity, integrating through the engine rather than coupling these crates to the network implementation.
 
 - [x] Define validated world settings, dimensions, block/chunk coordinates, chunk columns, sub-chunks, and bounded paletted block-state storage.
-- [ ] Implement chunk serialization for the target Bedrock protocol.
+- [ ] Implement chunk serialization for the target Bedrock protocol and send generated chunks to joining clients.
 - [x] Implement versioned, checksum-validated chunk persistence with atomic writes, bounded async reads, and world-integrated async load/save.
-- [ ] Implement deterministic basic terrain generation.
+- [x] Implement deterministic flat terrain generation with validated, non-overlapping layers.
 - [x] Define entity IDs, bounded entity registry, lifecycle transitions, transforms, and validated attributes.
-- [ ] Implement player spawn, movement, and basic collision.
+- [x] Add world-backed player entity creation/removal with bounded entity registry and duplicate-XUID protection.\n- [ ] Implement network-visible player spawn, movement, and basic collision.
 - [ ] Implement block and entity interaction.
 - [ ] Add inventory and item foundations.
 - [x] Add a bounded deterministic tick scheduler; integrating it into the engine tick loop remains pending.
@@ -199,7 +199,7 @@ Implement the public API in modules/milkyway-api and the runtime/loader in a sep
 
 ## Immediate execution plan
 
-M1 transport, M2 protocol codecs, and M3 pre-authentication runtime are complete. M4 is active. Do not expand gameplay or the public plugin API until a retail Bedrock client can complete authenticated login.
+M1 transport, M2 protocol codecs, and M3 pre-authentication runtime are complete. M4 remains blocked on retail-client validation. The isolated world/entity integration work may proceed, but do not claim M4 complete or expose gameplay to clients until the login and world-entry flow is verified.
 
 1. [x] Implement a fail-closed Mojang GameServerToken verifier using the official JWKS and bounded key refresh.
 2. [x] Bind the verified NetherNet signaling identity to the Login identity envelope.
