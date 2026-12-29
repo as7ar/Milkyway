@@ -66,6 +66,10 @@ impl World {
         self.chunks.read().await.len()
     }
 
+    pub async fn is_chunk_loaded(&self, position: ChunkPos) -> bool {
+        self.chunks.read().await.contains_key(&position)
+    }
+
     pub async fn get_chunk(&self, position: ChunkPos) -> Option<Arc<RwLock<ChunkColumn>>> {
         self.chunks.read().await.get(&position).cloned()
     }

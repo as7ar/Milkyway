@@ -2,12 +2,14 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::physics::{self, PlayerPhysicsState};
+
 use milkyway_protocol::bedrock::{LevelChunkPacket, PlayerAuthInputPacket};
 use milkyway_entity::{
     Entity, EntityError, EntityId, EntityKind, EntityRegistry, EntityRuntimeId, Rotation, Transform, Vec3,
 };
 use milkyway_world::{
-    BlockStateId, ChunkPos, FlatGenerator, FlatLayer, World, WorldError, WorldGenerationError,
+    BlockPos, BlockStateId, ChunkPos, FlatGenerator, FlatLayer, World, WorldError, WorldGenerationError,
     WorldSettings,
 };
 use tokio::sync::{Mutex, RwLock};
@@ -17,9 +19,6 @@ const DEFAULT_MAX_ENTITIES: usize = 16_384;
 const PLAYER_HALF_WIDTH: f32 = 0.3;
 const PLAYER_HEIGHT: f32 = 1.8;
 const MAX_PLAYER_INPUT_TICK_GAP: u64 = 20;
-const MAX_HORIZONTAL_DISTANCE_PER_TICK: f32 = 0.18;
-const MAX_VERTICAL_DISTANCE_PER_TICK: f32 = 0.5;
-const MOVEMENT_POSITION_TOLERANCE: f32 = 0.15;
 
 #[derive(Debug, thiserror::Error)]
 pub enum GameWorldError {
@@ -54,13 +53,14 @@ pub struct GameWorld {
     next_entity_id: AtomicU64,
     movement_lock: Mutex<()>,
     player_input_ticks: RwLock<HashMap<String, u64>>,
+    player_physics: RwLock<HashMap<String, PlayerPhysicsState>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PlayerMovementResult {
     pub position: Vec3,
     pub rotation: Rotation,
-    pub position_delta: Vec3,
+    pub velocity: Vec3,
     pub on_ground: bool,
     pub tick: u64,
     pub corrected: bool,
@@ -92,6 +92,7 @@ impl GameWorld {
             next_entity_id: AtomicU64::new(1),
             movement_lock: Mutex::new(()),
             player_input_ticks: RwLock::new(HashMap::new()),
+            player_physics: RwLock::new(HashMap::new()),
         })
     }
 
@@ -134,6 +135,7 @@ impl GameWorld {
             )),
         )?;
 
+        let _movement = self.movement_lock.lock().await;
         let mut entities = self.entities.write().await;
         let mut players = self.players.write().await;
         if players.contains_key(xuid) {
@@ -141,6 +143,7 @@ impl GameWorld {
         }
         entities.insert(entity)?;
         players.insert(xuid.to_owned(), entity_id);
+        self.player_physics.write().await.insert(xuid.to_owned(), PlayerPhysicsState::spawned());
         Ok(entity_id)
     }
 
@@ -153,6 +156,7 @@ impl GameWorld {
             .ok_or_else(|| GameWorldError::PlayerNotSpawned(xuid.to_owned()))?;
         entities.remove(entity_id);
         self.player_input_ticks.write().await.remove(xuid);
+        self.player_physics.write().await.remove(xuid);
         Ok(entity_id)
     }
 
@@ -312,6 +316,8 @@ impl GameWorld {
                 rotation,
                 Vec3::new(0.0, 0.0, 0.0),
             ))?;
+        let on_ground = self.is_on_ground(position).await?;
+        self.player_physics.write().await.insert(xuid.to_owned(), PlayerPhysicsState::at_position(on_ground));
         Ok(position)
     }
 
@@ -329,8 +335,7 @@ impl GameWorld {
             || requested.x.abs() > 30_000_000.0
             || requested.z.abs() > 30_000_000.0
             || requested.y < self.world.settings().dimension.min_y() as f32
-            || requested.y + PLAYER_HEIGHT
-                > self.world.settings().dimension.max_y_exclusive() as f32
+            || requested.y + PLAYER_HEIGHT > self.world.settings().dimension.max_y_exclusive() as f32
             || input.move_vector.x.abs() > 1.01
             || input.move_vector.y.abs() > 1.01
         {
@@ -341,73 +346,46 @@ impl GameWorld {
         let (entity_id, current) = {
             let entities = self.entities.read().await;
             let players = self.players.read().await;
-            let entity_id = *players
-                .get(xuid)
+            let entity_id = *players.get(xuid)
                 .ok_or_else(|| GameWorldError::PlayerNotSpawned(xuid.to_owned()))?;
-            let current = entities
-                .get(entity_id)
+            let current = entities.get(entity_id)
                 .ok_or_else(|| GameWorldError::PlayerNotSpawned(xuid.to_owned()))?
                 .transform();
             (entity_id, current)
         };
 
-        let tick_delta = {
-            let mut ticks = self.player_input_ticks.write().await;
-            let delta = match ticks.get(xuid) {
-                Some(previous) => input
-                    .client_tick
-                    .checked_sub(*previous)
+        {
+            let ticks = self.player_input_ticks.read().await;
+            if let Some(previous) = ticks.get(xuid) {
+                input.client_tick.checked_sub(*previous)
                     .filter(|delta| *delta > 0 && *delta <= MAX_PLAYER_INPUT_TICK_GAP)
-                    .ok_or(GameWorldError::InvalidInputTick)?,
-                None => 1,
-            };
-            ticks.insert(xuid.to_owned(), input.client_tick);
-            delta
-        };
-
-        let dx = requested.x - current.position.x;
-        let dy = requested.y - current.position.y;
-        let dz = requested.z - current.position.z;
-        let horizontal_distance = dx.mul_add(dx, dz * dz).sqrt();
-        let max_horizontal = MAX_HORIZONTAL_DISTANCE_PER_TICK * tick_delta as f32
-            + MOVEMENT_POSITION_TOLERANCE;
-        let max_vertical = MAX_VERTICAL_DISTANCE_PER_TICK * tick_delta as f32
-            + MOVEMENT_POSITION_TOLERANCE;
-
-        let mut position = current.position;
-        let mut corrected = horizontal_distance > max_horizontal || dy.abs() > max_vertical;
-        if !corrected {
-            for (axis, delta) in [(0, dx), (1, dy), (2, dz)] {
-                let mut candidate = position;
-                match axis {
-                    0 => candidate.x += delta,
-                    1 => candidate.y += delta,
-                    _ => candidate.z += delta,
-                }
-                if !self.collides(candidate).await? {
-                    position = candidate;
-                } else {
-                    corrected = true;
-                }
+                    .ok_or(GameWorldError::InvalidInputTick)?;
             }
         }
 
-        let transform = Transform::new(position, rotation, Vec3::ZERO);
-        self.entities
-            .write()
-            .await
-            .get_mut(entity_id)
-            .ok_or_else(|| GameWorldError::PlayerNotSpawned(xuid.to_owned()))?
-            .set_transform(transform)?;
+        let mut physics_state = self.player_physics.read().await.get(xuid).copied()
+            .unwrap_or_else(PlayerPhysicsState::spawned);
+        let movement = physics::simulate(&self.world, current, input, &mut physics_state).await?;
+        if !movement.position.x.is_finite() || !movement.position.y.is_finite()
+            || !movement.position.z.is_finite() || !movement.velocity.x.is_finite()
+            || !movement.velocity.y.is_finite() || !movement.velocity.z.is_finite()
+        {
+            return Err(GameWorldError::InvalidMovement);
+        }
 
-        let on_ground = self.is_on_ground(position).await?;
+        self.entities.write().await.get_mut(entity_id)
+            .ok_or_else(|| GameWorldError::PlayerNotSpawned(xuid.to_owned()))?
+            .set_transform(Transform::new(movement.position, movement.rotation, movement.velocity))?;
+        self.player_physics.write().await.insert(xuid.to_owned(), physics_state);
+        self.player_input_ticks.write().await.insert(xuid.to_owned(), input.client_tick);
+
         Ok(PlayerMovementResult {
-            position,
-            rotation,
-            position_delta: Vec3::ZERO,
-            on_ground,
+            position: movement.position,
+            rotation: movement.rotation,
+            velocity: movement.velocity,
+            on_ground: movement.on_ground,
             tick: input.client_tick,
-            corrected,
+            corrected: movement.corrected,
         })
     }
 
@@ -585,7 +563,7 @@ mod tests {
         PlayerAuthInputPacket {
             rotation: milkyway_protocol::bedrock::PlayerAuthVec2::new(0.0, 0.0),
             position: milkyway_protocol::bedrock::PlayerAuthVec3::new(position.x, position.y, position.z),
-            move_vector: milkyway_protocol::bedrock::PlayerAuthVec2::new(0.0, 1.0),
+            move_vector: milkyway_protocol::bedrock::PlayerAuthVec2::new(1.0, 0.0),
             head_rotation: 0.0,
             input_flags: Vec::new(),
             input_mode: 1,
@@ -594,9 +572,9 @@ mod tests {
             interact_rotation: milkyway_protocol::bedrock::PlayerAuthVec2::new(0.0, 0.0),
             client_tick: tick,
             position_delta: milkyway_protocol::bedrock::PlayerAuthVec3::new(0.0, 0.0, 0.0),
-            analog_move_vector: milkyway_protocol::bedrock::PlayerAuthVec2::new(0.0, 1.0),
+            analog_move_vector: milkyway_protocol::bedrock::PlayerAuthVec2::new(1.0, 0.0),
             camera_orientation: milkyway_protocol::bedrock::PlayerAuthVec3::new(0.0, 0.0, 1.0),
-            raw_move_vector: milkyway_protocol::bedrock::PlayerAuthVec2::new(0.0, 1.0),
+            raw_move_vector: milkyway_protocol::bedrock::PlayerAuthVec2::new(1.0, 0.0),
         }
     }
 
@@ -606,11 +584,13 @@ mod tests {
         world.spawn_player("xuid-1").await.unwrap();
 
         let result = world
-            .apply_player_input("xuid-1", &player_input(Vec3::new(0.65, 64.0, 0.5), 1))
+            .apply_player_input("xuid-1", &player_input(Vec3::new(0.598, 64.0, 0.5), 1))
             .await
             .unwrap();
         assert!(!result.corrected);
-        assert_eq!(result.position, Vec3::new(0.65, 64.0, 0.5));
+        assert!((result.position.x - 0.598).abs() < 0.001);
+        assert_eq!(result.position.y, 64.0);
+        assert_eq!(result.position.z, 0.5);
         assert!(result.on_ground);
 
         assert!(matches!(
@@ -622,7 +602,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn corrects_movement_through_blocks_and_excessive_displacement() {
+    async fn simulates_collision_and_corrects_excessive_client_prediction() {
         let world = game_world();
         world.spawn_player("xuid-1").await.unwrap();
         world
@@ -635,15 +615,39 @@ mod tests {
             .apply_player_input("xuid-1", &player_input(Vec3::new(0.8, 64.0, 0.5), 1))
             .await
             .unwrap();
-        assert!(collision.corrected);
-        assert_eq!(collision.position, Vec3::new(0.5, 64.0, 0.5));
+        assert!((collision.position.x - 0.598).abs() < 0.001);
+        assert!(!collision.corrected);
 
         let excessive = world
             .apply_player_input("xuid-1", &player_input(Vec3::new(10.0, 64.0, 0.5), 2))
             .await
             .unwrap();
         assert!(excessive.corrected);
-        assert_eq!(excessive.position, Vec3::new(0.5, 64.0, 0.5));
+        assert!((excessive.position.x - 0.7).abs() < 0.001);
+    }
+
+    #[tokio::test]
+    async fn simulates_server_authoritative_gravity_and_jump() {
+        let world = game_world();
+        world.spawn_player("xuid-1").await.unwrap();
+
+        let mut jump = player_input(Vec3::new(0.5, 64.42, 0.5), 1);
+        jump.move_vector = milkyway_protocol::bedrock::PlayerAuthVec2::new(0.0, 0.0);
+        jump.input_flags = vec![31];
+        jump.position_delta = milkyway_protocol::bedrock::PlayerAuthVec3::new(0.0, 0.3332, 0.0);
+        let jumped = world.apply_player_input("xuid-1", &jump).await.unwrap();
+        assert!((jumped.position.y - 64.42).abs() < 0.001);
+        assert!((jumped.velocity.y - 0.3332).abs() < 0.001);
+        assert!(!jumped.on_ground);
+        assert!(!jumped.corrected);
+
+        let mut falling = player_input(Vec3::new(0.5, 64.7532, 0.5), 2);
+        falling.move_vector = milkyway_protocol::bedrock::PlayerAuthVec2::new(0.0, 0.0);
+        falling.position_delta = milkyway_protocol::bedrock::PlayerAuthVec3::new(0.0, 0.248136, 0.0);
+        let next = world.apply_player_input("xuid-1", &falling).await.unwrap();
+        assert!((next.position.y - 64.7532).abs() < 0.001);
+        assert!((next.velocity.y - 0.248136).abs() < 0.001);
+        assert!(!next.on_ground);
     }
 
     #[tokio::test]

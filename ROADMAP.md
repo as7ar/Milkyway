@@ -142,6 +142,8 @@ Compression framing is disabled before negotiation. After `NetworkSettings`, eac
 
 The authenticated-login integration test exercises identity binding, client-data JWT signature/time validation, the handshake packet exchange, and empty resource-pack negotiation with generated test credentials. This is not a retail-client compatibility test; the handshake and encryption items remain open until verified with a supported Bedrock client.
 
+The first authoritative movement implementation covers ordinary walking, sprint acceleration, ground jumping, gravity, drag, and axis-separated collision against the current full-cube block model. It is not full Bedrock physics parity; partial collision shapes, auto-step, sneak-edge clipping, liquids, climbing, effects, knockback, gliding, and player-to-player movement replication remain pending.
+
 ### M5 — World and gameplay foundation
 
 Implement in milkyway-world and milkyway-entity, integrating through the engine rather than coupling these crates to the network implementation.
@@ -157,7 +159,9 @@ Implement in milkyway-world and milkyway-entity, integrating through the engine 
 - [x] Add world-backed player entity creation/removal with bounded entity registry and duplicate-XUID protection.
 - [x] Implement server-side player movement validation, bounded displacement, world-border checks, and axis-separated block collision.
 - [x] Decode bounded PlayerAuthInput movement fields for protocol 2225 and 2259; reject unsupported optional inventory, block-action, and vehicle payloads.
-- [ ] Simulate movement from client input and synchronize authoritative corrections with clients and other players.
+- [x] Simulate server-authoritative walking, sprint acceleration, jumping, gravity, drag, full-cube collision, and client position/velocity reconciliation.
+- [ ] Extend movement physics to partial block shapes, auto-step, sneak-edge clipping, liquids, climbing, effects, knockback, and gliding.
+- [ ] Broadcast authoritative player movement to other players.
 - [x] Keep authenticated player sessions alive after initial world entry and release entities on disconnect.
 - [ ] Implement block and entity interaction.
 - [ ] Add inventory and item foundations.

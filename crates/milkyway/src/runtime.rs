@@ -1093,9 +1093,9 @@ async fn run_play_session(
                                 movement.position.z,
                             ],
                             position_delta: [
-                                movement.position_delta.x,
-                                movement.position_delta.y,
-                                movement.position_delta.z,
+                                movement.velocity.x,
+                                movement.velocity.y,
+                                movement.velocity.z,
                             ],
                             rotation: [movement.rotation.pitch, movement.rotation.yaw],
                             on_ground: movement.on_ground,

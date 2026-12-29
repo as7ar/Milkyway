@@ -1,4 +1,5 @@
 mod game;
+mod physics;
 mod runtime;
 mod session;
 
