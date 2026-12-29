@@ -328,6 +328,9 @@ impl GameWorld {
             || rotation.pitch.abs() > 90.0
             || requested.x.abs() > 30_000_000.0
             || requested.z.abs() > 30_000_000.0
+            || requested.y < self.world.settings().dimension.min_y() as f32
+            || requested.y + PLAYER_HEIGHT
+                > self.world.settings().dimension.max_y_exclusive() as f32
             || input.move_vector.x.abs() > 1.01
             || input.move_vector.y.abs() > 1.01
         {
@@ -397,9 +400,7 @@ impl GameWorld {
             .ok_or_else(|| GameWorldError::PlayerNotSpawned(xuid.to_owned()))?
             .set_transform(transform)?;
 
-        let on_ground = self
-            .collides(Vec3::new(position.x, position.y - 0.05, position.z))
-            .await?;
+        let on_ground = self.is_on_ground(position).await?;
         Ok(PlayerMovementResult {
             position,
             rotation,
@@ -408,6 +409,27 @@ impl GameWorld {
             tick: input.client_tick,
             corrected,
         })
+    }
+
+    async fn is_on_ground(&self, position: Vec3) -> Result<bool, GameWorldError> {
+        let y = (position.y - 0.05).floor() as i32;
+        if !self.world.settings().dimension.contains_y(y) {
+            return Ok(false);
+        }
+        let min_x = (position.x - PLAYER_HALF_WIDTH).floor() as i32;
+        let max_x = (position.x + PLAYER_HALF_WIDTH).floor() as i32;
+        let min_z = (position.z - PLAYER_HALF_WIDTH).floor() as i32;
+        let max_z = (position.z + PLAYER_HALF_WIDTH).floor() as i32;
+        for z in min_z..=max_z {
+            for x in min_x..=max_x {
+                if self.world.get_block(BlockPos::new(x, y, z)).await?
+                    != BlockStateId::AIR
+                {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
     }
 
     async fn collides(&self, position: Vec3) -> Result<bool, GameWorldError> {
