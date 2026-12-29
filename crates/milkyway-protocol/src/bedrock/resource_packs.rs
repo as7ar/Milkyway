@@ -392,8 +392,8 @@ mod tests {
         let mut packet = ResourcePacksInfoPacket {
             resource_pack_required: true,
             world_template: PackIdVersion {
+                uuid: [0; 16],
                 version: "1.0.0".to_owned(),
-                ..PackIdVersion::default()
             },
             ..ResourcePacksInfoPacket::default()
         };
