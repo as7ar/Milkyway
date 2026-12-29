@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use crate::{
-    BlockStateId, BlockStorage, WorldError, MAX_BLOCK_PALETTE_ENTRIES, MAX_NETWORK_CHUNK_DATA_SIZE,
+    BlockStateId, BlockStorage, ChunkPos, WorldError, MAX_BLOCK_PALETTE_ENTRIES, MAX_NETWORK_CHUNK_DATA_SIZE,
     MAX_NETWORK_SUB_CHUNK_BYTES, SUB_CHUNK_VOLUME,
 };
 
@@ -23,8 +23,8 @@ pub enum ChunkSerializationError {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SubChunk {
-    section_y: i8,
-    blocks: BlockStorage,
+    pub(super) section_y: i8,
+    pub(super) blocks: BlockStorage,
 }
 
 impl SubChunk {
@@ -191,9 +191,9 @@ pub struct EncodedChunk {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChunkColumn {
-    position: ChunkPos,
-    sections: BTreeMap<i8, SubChunk>,
-    revision: u64,
+    pub(super) position: ChunkPos,
+    pub(super) sections: BTreeMap<i8, SubChunk>,
+    pub(super) revision: u64,
 }
 
 impl ChunkColumn {
