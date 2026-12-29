@@ -230,7 +230,7 @@ mod tests {
         assert_eq!(packet.chunk_x, 0);
         assert_eq!(packet.chunk_z, 0);
         assert_eq!(packet.dimension, 0);
-        assert_eq!(packet.sub_chunk_count, 4);
+        assert_eq!(packet.sub_chunk_count, 8);
         assert!(packet.client_biome_update);
         assert!(!packet.serialized_chunk_data.is_empty());
     }
