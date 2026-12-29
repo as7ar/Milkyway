@@ -147,7 +147,7 @@ The authenticated-login integration test exercises identity binding, client-data
 Implement in milkyway-world and milkyway-entity, integrating through the engine rather than coupling these crates to the network implementation.
 
 - [x] Define validated world settings, dimensions, block/chunk coordinates, chunk columns, sub-chunks, and bounded paletted block-state storage.
-- [ ] Implement chunk serialization for the target Bedrock protocol and send generated chunks to joining clients.
+- [x] Serialize generated spawn chunks as Bedrock LevelChunk packets and send them during initial world entry.\n- [ ] Complete protocol bootstrap packets and multi-chunk streaming.
 - [x] Implement versioned, checksum-validated chunk persistence with atomic writes, bounded async reads, and world-integrated async load/save.
 - [x] Implement deterministic flat terrain generation with validated, non-overlapping layers.
 - [x] Define entity IDs, bounded entity registry, lifecycle transitions, transforms, and validated attributes.
