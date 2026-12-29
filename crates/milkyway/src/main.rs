@@ -141,7 +141,7 @@ mod tests {
     fn defaults_to_production_safe_server_configuration() {
         let arguments = parse_arguments(Vec::<String>::new()).unwrap().unwrap();
 
-        assert_eq!(arguments.bind_address, "0.0.0.0:19132".parse().unwrap());
+        assert_eq!(arguments.bind_address, "0.0.0.0:19132".parse::<SocketAddr>().unwrap());
         assert_eq!(
             arguments.identity_path,
             PathBuf::from("data/nethernet/server_identity_key.pem")
@@ -161,7 +161,7 @@ mod tests {
         .unwrap()
         .unwrap();
 
-        assert_eq!(arguments.bind_address, "127.0.0.1:19132".parse().unwrap());
+        assert_eq!(arguments.bind_address, "127.0.0.1:19132".parse::<SocketAddr>().unwrap());
         assert_eq!(arguments.identity_path, PathBuf::from("test/server.pem"));
         assert!(arguments.allow_unauthenticated);
     }
