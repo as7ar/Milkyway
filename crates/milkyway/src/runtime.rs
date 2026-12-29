@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -16,6 +17,7 @@ use milkyway_protocol::bedrock::{
     ResourcePackStackPacket, ResourcePacksInfoPacket, SctpRecoveryProfile,
     ServerToClientHandshakePacket, StartGamePacket, LevelSettings, SpawnPosition, Writer,
     PlayerAuthInputPacket, CorrectPlayerMovePredictionPacket, PlayerMovementSettings,
+    LevelChunkPacket,
 };
 use milkyway_world::{BlockPos, Dimension, WorldSettings};
 use crate::{GameWorld, GameWorldError, PlayerSession, PlayerSessionRegistry, SessionError};
@@ -862,11 +864,9 @@ async fn run_login_exchange(
     };
     send_packet(connection, &start_game, version, Some(&compression)).await?;
 
-    for chunk_packet in config
-        .game_world
-        .chunk_packets_around(position, 2)
-        .await?
-    {
+    let initial_chunks = config.game_world.chunk_packets_around(position, 2).await?;
+    let mut chunk_stream = ChunkStreamState::new(position);
+    for chunk_packet in initial_chunks {
         send_packet(connection, &chunk_packet, version, Some(&compression)).await?;
     }
 
@@ -887,8 +887,64 @@ async fn run_login_exchange(
         version,
         &compression,
         &authenticated.xuid,
+        &mut chunk_stream,
     )
     .await
+}
+
+const PLAYER_CHUNK_VIEW_RADIUS: i32 = 2;
+
+struct ChunkStreamState {
+    center: (i32, i32),
+    visible_chunks: HashSet<(i32, i32)>,
+}
+
+impl ChunkStreamState {
+    fn new(position: milkyway_entity::Vec3) -> Self {
+        let center = Self::center(position);
+        let mut visible_chunks = HashSet::with_capacity(25);
+        for z in -PLAYER_CHUNK_VIEW_RADIUS..=PLAYER_CHUNK_VIEW_RADIUS {
+            for x in -PLAYER_CHUNK_VIEW_RADIUS..=PLAYER_CHUNK_VIEW_RADIUS {
+                visible_chunks.insert((center.0 + x, center.1 + z));
+            }
+        }
+        Self {
+            center,
+            visible_chunks,
+        }
+    }
+
+    fn advance(
+        &mut self,
+        position: milkyway_entity::Vec3,
+        packets: Vec<LevelChunkPacket>,
+    ) -> Vec<LevelChunkPacket> {
+        let center = Self::center(position);
+        if center == self.center {
+            return Vec::new();
+        }
+
+        let mut next_visible = HashSet::with_capacity(25);
+        let mut new_packets = Vec::with_capacity(10);
+        for packet in packets {
+            let chunk = (packet.chunk_x, packet.chunk_z);
+            next_visible.insert(chunk);
+            if !self.visible_chunks.contains(&chunk) {
+                new_packets.push(packet);
+            }
+        }
+
+        self.center = center;
+        self.visible_chunks = next_visible;
+        new_packets
+    }
+
+    fn center(position: milkyway_entity::Vec3) -> (i32, i32) {
+        (
+            (position.x.floor() as i32).div_euclid(16),
+            (position.z.floor() as i32).div_euclid(16),
+        )
+    }
 }
 
 async fn run_play_session(
@@ -898,6 +954,7 @@ async fn run_play_session(
     version: ProtocolVersion,
     compression: &BatchCompression,
     xuid: &str,
+    chunk_stream: &mut ChunkStreamState,
 ) -> Result<()> {
     loop {
         let Some(message) = receive_message_or_disconnect(
@@ -987,6 +1044,18 @@ async fn run_play_session(
                             return Ok(());
                         }
                     };
+                    let center = ChunkStreamState::center(movement.position);
+                    if center != chunk_stream.center {
+                        let chunks = config
+                            .game_world
+                            .chunk_packets_around(movement.position, PLAYER_CHUNK_VIEW_RADIUS)
+                            .await?;
+                        for chunk_packet in chunk_stream.advance(movement.position, chunks) {
+                            send_packet(connection, &chunk_packet, version, Some(compression))
+                                .await?;
+                        }
+                    }
+
                     if movement.corrected {
                         let correction = CorrectPlayerMovePredictionPacket {
                             position: [
@@ -1798,6 +1867,32 @@ mod tests {
             .unwrap()
             .unwrap()
             .unwrap();
+    }
+
+    #[test]
+    fn chunk_stream_sends_only_chunks_entering_the_visible_window() {
+        let mut stream = ChunkStreamState::new(milkyway_entity::Vec3::new(0.5, 64.0, 0.5));
+        let packets = |center_x: i32| {
+            (-2..=2)
+                .flat_map(|z| (-2..=2).map(move |x| (x + center_x, z)))
+                .map(|(chunk_x, chunk_z)| LevelChunkPacket {
+                    chunk_x,
+                    chunk_z,
+                    ..LevelChunkPacket::default()
+                })
+                .collect::<Vec<_>>()
+        };
+
+        let east = stream.advance(milkyway_entity::Vec3::new(16.5, 64.0, 0.5), packets(1));
+        assert_eq!(east.len(), 5);
+        assert!(east.iter().all(|packet| packet.chunk_x == 3));
+
+        let unchanged = stream.advance(milkyway_entity::Vec3::new(17.5, 64.0, 0.5), packets(1));
+        assert!(unchanged.is_empty());
+
+        let west = stream.advance(milkyway_entity::Vec3::new(0.5, 64.0, 0.5), packets(0));
+        assert_eq!(west.len(), 5);
+        assert!(west.iter().all(|packet| packet.chunk_x == -2));
     }
 
     #[tokio::test]
