@@ -147,12 +147,15 @@ The authenticated-login integration test exercises identity binding, client-data
 Implement in milkyway-world and milkyway-entity, integrating through the engine rather than coupling these crates to the network implementation.
 
 - [x] Define validated world settings, dimensions, block/chunk coordinates, chunk columns, sub-chunks, and bounded paletted block-state storage.
-- [x] Serialize generated spawn chunks as Bedrock LevelChunk packets and send them during initial world entry.\n- [ ] Complete protocol bootstrap packets and multi-chunk streaming.
+- [x] Generate and serialize bounded 5×5 chunk areas around joining players and send them as Bedrock LevelChunk packets.
+- [ ] Complete protocol bootstrap packets and dynamic chunk streaming as players move.
 - [x] Implement versioned, checksum-validated chunk persistence with atomic writes, bounded async reads, and world-integrated async load/save.
 - [x] Implement deterministic flat terrain generation with validated, non-overlapping layers.
 - [x] Define entity IDs, bounded entity registry, lifecycle transitions, transforms, and validated attributes.
-- [x] Add world-backed player entity creation/removal with bounded entity registry and duplicate-XUID protection.\n- [x] Implement server-side player movement validation, bounded displacement, and axis-separated block collision.
-- [ ] Decode PlayerAuthInput and synchronize authoritative movement with clients and other players.
+- [x] Add world-backed player entity creation/removal with bounded entity registry and duplicate-XUID protection.
+- [x] Implement server-side player movement validation, bounded displacement, world-border checks, and axis-separated block collision.
+- [ ] Decode the version-specific PlayerAuthInput schema and synchronize authoritative movement with clients and other players.
+- [x] Keep authenticated player sessions alive after initial world entry and release entities on disconnect.
 - [ ] Implement block and entity interaction.
 - [ ] Add inventory and item foundations.
 - [x] Add a bounded deterministic tick scheduler; integrating it into the engine tick loop remains pending.
@@ -200,7 +203,7 @@ Implement the public API in modules/milkyway-api and the runtime/loader in a sep
 
 ## Immediate execution plan
 
-M1 transport, M2 protocol codecs, and M3 pre-authentication runtime are complete. M4 remains blocked on retail-client validation. The isolated world/entity integration work may proceed, but do not claim M4 complete or expose gameplay to clients until the login and world-entry flow is verified.
+M1 transport, M2 protocol codecs, and M3 pre-authentication runtime are complete. M4 remains blocked on retail-client validation. M5 currently sends an initial bounded chunk area and keeps authenticated sessions alive, but movement input decoding and full client compatibility remain incomplete.
 
 1. [x] Implement a fail-closed Mojang GameServerToken verifier using the official JWKS and bounded key refresh.
 2. [x] Bind the verified NetherNet signaling identity to the Login identity envelope.
