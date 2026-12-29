@@ -16,6 +16,7 @@ use milkyway_protocol::bedrock::{
     ResourcePackStackPacket, ResourcePacksInfoPacket, SctpRecoveryProfile,
     ServerToClientHandshakePacket, Writer,
 };
+use crate::{PlayerSession, PlayerSessionRegistry, SessionError};
 use tokio::sync::watch;
 use tokio::task::{JoinError, JoinSet};
 use tokio::time::timeout;
@@ -38,6 +39,8 @@ pub enum ServerError {
     Compression(#[from] CompressionError),
     #[error(transparent)]
     Task(#[from] JoinError),
+    #[error(transparent)]
+    Session(#[from] SessionError),
     #[error("invalid server configuration: {0}")]
     InvalidConfiguration(&'static str),
     #[error("session timed out while waiting for a packet")]
@@ -86,6 +89,7 @@ pub struct ServerRuntime {
     auth_refresh_task: Option<tokio::task::JoinHandle<()>>,
     auth_verifier: Option<Arc<dyn TokenVerifier>>,
     handshake_signer: Arc<BedrockHandshakeSigner>,
+    player_sessions: PlayerSessionRegistry,
 }
 
 impl ServerRuntime {
@@ -131,6 +135,7 @@ impl ServerRuntime {
             }
             None => (None, None),
         };
+        let player_sessions = PlayerSessionRegistry::new(1024)?;
         Ok(Self {
             network,
             config,
@@ -138,6 +143,7 @@ impl ServerRuntime {
             auth_refresh_task,
             auth_verifier,
             handshake_signer,
+            player_sessions,
         })
     }
 
@@ -154,6 +160,7 @@ impl ServerRuntime {
             compression_threshold: self.config.compression_threshold,
             auth_verifier: self.auth_verifier.clone(),
             handshake_signer: self.handshake_signer.clone(),
+            player_sessions: self.player_sessions.clone(),
         };
 
         if *shutdown.borrow() {
@@ -234,6 +241,7 @@ struct SessionConfig {
     compression_threshold: u16,
     auth_verifier: Option<std::sync::Arc<dyn TokenVerifier>>,
     handshake_signer: Arc<BedrockHandshakeSigner>,
+    player_sessions: PlayerSessionRegistry,
 }
 
 async fn handle_connection(
@@ -245,6 +253,7 @@ async fn handle_connection(
     tracing::debug!(network_id = %network_id, "starting Bedrock protocol session");
 
     let result = run_login_exchange(&connection, &config, &mut shutdown).await;
+    config.player_sessions.remove_connection(&network_id).await;
     if let Err(error) = &result {
         tracing::warn!(network_id = %network_id, %error, "Bedrock protocol session ended with an error");
     }
@@ -448,7 +457,7 @@ async fn run_login_exchange(
             return Ok(());
         }
     };
-    let _authenticated = match authenticate_login(
+    let authenticated = match authenticate_login(
         &login,
         connection.identity(),
         config.auth_verifier.as_deref(),
@@ -459,6 +468,39 @@ async fn run_login_exchange(
             return Ok(());
         }
     };
+
+    let player_session = match PlayerSession::new(
+        authenticated.xuid.clone(),
+        authenticated.display_name.clone(),
+        connection.network_id().to_owned(),
+        version.number(),
+    ) {
+        Ok(session) => session,
+        Err(error) => {
+            send_disconnect(
+                connection,
+                version,
+                46,
+                "Authenticated player identity is invalid.",
+                Some(&compression),
+            )
+            .await?;
+            tracing::warn!(%error, "rejected invalid player session identity");
+            return Ok(());
+        }
+    };
+    if let Err(error) = config.player_sessions.insert(player_session).await {
+        send_disconnect(
+            connection,
+            version,
+            46,
+            "This player already has an active session or the server is full.",
+            Some(&compression),
+        )
+        .await?;
+        tracing::debug!(%error, "rejected player session registration");
+        return Ok(());
+    }
 
     tracing::info!("Bedrock player authentication and client data verified");
 
