@@ -857,8 +857,13 @@ async fn run_login_exchange(
     start_game.server_version = version.game_version().to_owned();
     send_packet(connection, &start_game, version, Some(&compression)).await?;
 
-    let chunk_packet = config.game_world.spawn_chunk_packet().await?;
-    send_packet(connection, &chunk_packet, version, Some(&compression)).await?;
+    for chunk_packet in config
+        .game_world
+        .chunk_packets_around(position, 2)
+        .await?
+    {
+        send_packet(connection, &chunk_packet, version, Some(&compression)).await?;
+    }
 
     send_packet(
         connection,
