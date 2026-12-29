@@ -432,7 +432,7 @@ async fn run_login_exchange(
             return Ok(());
         }
     };
-    let authenticated = match authenticate_login(
+    let _authenticated = match authenticate_login(
         &login,
         connection.identity(),
         config.auth_verifier.as_deref(),
@@ -444,11 +444,7 @@ async fn run_login_exchange(
         }
     };
 
-    tracing::info!(
-        xuid = %authenticated.xuid,
-        display_name = ?authenticated.display_name,
-        "Bedrock player identity and client data verified"
-    );
+    tracing::info!("Bedrock player authentication and client data verified");
 
     let handshake = ServerToClientHandshakePacket {
         token: config.handshake_signer.create_token()?,
