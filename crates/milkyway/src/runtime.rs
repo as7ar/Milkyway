@@ -341,7 +341,7 @@ async fn run_login_exchange(
         return Ok(());
     }
 
-    let mut reader = Reader::new(&batch.packets()[0].payload);
+    let mut reader = Reader::new(&login_packet.payload);
     let request = match RequestNetworkSettingsPacket::decode_payload(
         ProtocolVersion::V1_26_60,
         &mut reader,
@@ -387,69 +387,98 @@ async fn run_login_exchange(
         PacketCompressionAlgorithm::Zlib,
         config.compression_threshold,
     );
-    let Some(message) = receive_message_or_disconnect(
-        connection,
-        shutdown,
-        config.idle_timeout,
-        version,
-        Some(&compression),
-        "Timed out waiting for Login.",
-    )
-    .await?
-    else {
-        return Ok(());
-    };
-    if message.channel != Channel::Reliable {
-        send_disconnect(
+    let login_packet = loop {
+        let Some(message) = receive_message_or_disconnect(
             connection,
+            shutdown,
+            config.idle_timeout,
             version,
-            49,
-            "Expected Login on the reliable channel.",
             Some(&compression),
+            "Timed out waiting for Login.",
         )
-        .await?;
-        return Ok(());
-    }
+        .await?
+        else {
+            return Ok(());
+        };
+        if message.channel != Channel::Reliable {
+            send_disconnect(
+                connection,
+                version,
+                49,
+                "Expected Login on the reliable channel.",
+                Some(&compression),
+            )
+            .await?;
+            return Ok(());
+        }
 
-    let decompressed = match compression.decode(&message.payload) {
-        Ok(batch) => batch,
-        Err(_) => {
-            send_disconnect(
-                connection,
-                version,
-                49,
-                "Invalid compressed Bedrock batch.",
-                Some(&compression),
-            )
-            .await?;
-            return Ok(());
+        let decompressed = match compression.decode(&message.payload) {
+            Ok(batch) => batch,
+            Err(_) => {
+                send_disconnect(
+                    connection,
+                    version,
+                    49,
+                    "Invalid compressed Bedrock batch.",
+                    Some(&compression),
+                )
+                .await?;
+                return Ok(());
+            }
+        };
+        let batch = match BedrockBatch::decode(&decompressed) {
+            Ok(batch) => batch,
+            Err(_) => {
+                send_disconnect(
+                    connection,
+                    version,
+                    49,
+                    "Invalid Bedrock packet batch.",
+                    Some(&compression),
+                )
+                .await?;
+                return Ok(());
+            }
+        };
+
+        let mut login_packet = None;
+        for packet in batch.packets() {
+            match packet.id {
+                129 => {
+                    let mut cache_reader = Reader::new(&packet.payload);
+                    if cache_reader.read_bool().is_err() || !cache_reader.is_empty() {
+                        send_disconnect(
+                            connection,
+                            version,
+                            49,
+                            "Invalid ClientCacheStatus packet.",
+                            Some(&compression),
+                        )
+                        .await?;
+                        return Ok(());
+                    }
+                }
+                1 if login_packet.is_none() => {
+                    login_packet = Some(packet.clone());
+                }
+                _ => {
+                    send_disconnect(
+                        connection,
+                        version,
+                        49,
+                        "Expected Login after NetworkSettings.",
+                        Some(&compression),
+                    )
+                    .await?;
+                    return Ok(());
+                }
+            }
+        }
+
+        if let Some(packet) = login_packet {
+            break packet;
         }
     };
-    let batch = match BedrockBatch::decode(&decompressed) {
-        Ok(batch) => batch,
-        Err(_) => {
-            send_disconnect(
-                connection,
-                version,
-                49,
-                "Invalid Bedrock packet batch.",
-                Some(&compression),
-            )
-            .await?;
-            return Ok(());
-        }
-    };
-    if batch.packets().len() != 1 || batch.packets()[0].id != 1 {
-        send_disconnect(
-            connection,
-            version,
-            49,
-            "Expected Login after NetworkSettings.",
-            Some(&compression),
-        )
-        .await?;
-        return Ok(());
-    }
 
     let mut reader = Reader::new(&batch.packets()[0].payload);
     let login = match LoginPacket::decode_payload(version, &mut reader) {
@@ -1365,22 +1394,6 @@ async fn receive_packet(
 
         let mut expected_packet = None;
         for packet in batch.packets() {
-            if packet.id == 129 {
-                let mut reader = Reader::new(&packet.payload);
-                if reader.read_bool().is_err() || !reader.is_empty() {
-                    send_disconnect(
-                        connection,
-                        version,
-                        49,
-                        "Invalid ClientCacheStatus packet.",
-                        Some(compression),
-                    )
-                    .await?;
-                    return Ok(None);
-                }
-                continue;
-            }
-
             if packet.id == expected_id && expected_packet.is_none() {
                 expected_packet = Some(packet.clone());
                 continue;
@@ -1885,6 +1898,16 @@ mod tests {
                 client: client_data_token,
             },
         };
+        let cache_status = BedrockBatch::from_packets(vec![
+            BedrockPacket::new(129, vec![1]).unwrap(),
+        ])
+        .encode()
+        .unwrap();
+        client
+            .send(&compression.encode(&cache_status).unwrap())
+            .await
+            .unwrap();
+
         let login_batch = encode_packet(&login, version).unwrap();
         client
             .send(&compression.encode(&login_batch).unwrap())
@@ -1949,16 +1972,6 @@ mod tests {
                 .resource_packs
                 .is_empty()
         );
-
-        let cache_status = BedrockBatch::from_packets(vec![
-            BedrockPacket::new(129, vec![1]).unwrap(),
-        ])
-        .encode()
-        .unwrap();
-        client
-            .send(&compression.encode(&cache_status).unwrap())
-            .await
-            .unwrap();
 
         let downloading_finished = encode_packet(
             &ResourcePackClientResponsePacket {
