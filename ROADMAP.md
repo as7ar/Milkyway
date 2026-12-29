@@ -130,10 +130,11 @@ Compression framing is disabled before negotiation. After `NetworkSettings`, eac
 - [x] Verify the NetherNet GameServerToken against the official Mojang JWKS using RS256, strict issuer/audience/expiry checks, bounded HTTP responses, and periodic key refresh.
 - [x] Bind the verified signaling identity to the Login identity envelope, including canonical HTTPS issuer, matching client public key, Xbox user ID, and display name.
 - [x] Validate client-data JWT signatures with the verified client public key and enforce expiration/time claims.
-- [ ] Generate the ServerToClientHandshake WebToken and validate the ClientToServerHandshake response; confirm packet-encryption behavior for NetherNet with a retail client.
+- [x] Generate the ServerToClientHandshake WebToken and validate the ClientToServerHandshake response in authenticated-login integration tests.
+- [ ] Confirm packet-encryption behavior for NetherNet with a retail client.
 - [x] Implement version-aware resource-pack packet codecs and bounded no-pack negotiation; actual pack delivery remains pending.
 - [ ] Create and destroy player sessions safely.
-- [ ] Handle invalid credentials, incompatible protocol versions, and interrupted logins.
+- [x] Handle invalid credentials, incompatible protocol versions, malformed initial packets, timeouts, and interrupted logins with explicit disconnect behavior.
 
 **Acceptance criteria**
 - A supported Bedrock client can complete authentication and reach the in-game state.
@@ -206,9 +207,9 @@ M1 transport, M2 protocol codecs, and M3 pre-authentication runtime are complete
 1. [x] Implement a fail-closed Mojang GameServerToken verifier using the official JWKS and bounded key refresh.
 2. [x] Bind the verified NetherNet signaling identity to the Login identity envelope.
 3. [x] Verify the client-data JWT with the authenticated P-384 client public key and validate required claims.
-4. [ ] Generate the ServerToClientHandshake WebToken and validate the ClientToServerHandshake transition.
+4. [x] Generate the ServerToClientHandshake WebToken and validate the ClientToServerHandshake transition in integration tests.
 5. [ ] Confirm packet-encryption behavior over NetherNet with a retail client; DTLS already protects the transport.
-6. [ ] Send LoginSuccess only after every authentication and handshake check passes.
+6. [x] Send LoginSuccess only after every authentication and handshake check passes.
 7. [ ] Add retail-client login tests and keep all token material out of ordinary logs.
 
 ## Definition of done
