@@ -121,6 +121,45 @@ impl PlayerAuthInputPacket {
         Ok(())
     }
 
+    fn validate_optional_presence(
+        &self,
+        item_use_transaction: bool,
+        item_stack_request: bool,
+        block_actions: bool,
+        vehicle_rotation: bool,
+        predicted_vehicle: bool,
+    ) -> Result<()> {
+        let expected_item_use = self.has_input_flag(34);
+        let expected_block_actions = self.has_input_flag(35);
+        let expected_item_stack_request = self.has_input_flag(36);
+        let expected_vehicle = self.has_input_flag(45);
+
+        if item_use_transaction != expected_item_use
+            || item_stack_request != expected_item_stack_request
+            || block_actions != expected_block_actions
+            || vehicle_rotation != expected_vehicle
+            || predicted_vehicle != expected_vehicle
+        {
+            return Err(CodecError::InvalidPacketFields(
+                "PlayerAuthInput optional field presence does not match input flags",
+            ));
+        }
+
+        if item_use_transaction {
+            return Err(CodecError::UnsupportedPacketFeature("item use transaction in PlayerAuthInput"));
+        }
+        if item_stack_request {
+            return Err(CodecError::UnsupportedPacketFeature("item stack request in PlayerAuthInput"));
+        }
+        if block_actions {
+            return Err(CodecError::UnsupportedPacketFeature("player block actions in PlayerAuthInput"));
+        }
+        if vehicle_rotation || predicted_vehicle {
+            return Err(CodecError::UnsupportedPacketFeature("client-predicted vehicle in PlayerAuthInput"));
+        }
+        Ok(())
+    }
+
     fn validate_values(&self, version: ProtocolVersion) -> Result<()> {
         self.rotation.validate()?;
         self.position.validate()?;
@@ -171,6 +210,11 @@ impl BedrockPacketCodec for PlayerAuthInputPacket {
         write_vec2(writer, self.interact_rotation)?;
         writer.write_var_u64(self.client_tick)?;
         write_vec3(writer, self.position_delta)?;
+        writer.write_bool(false)?;
+        writer.write_bool(false)?;
+        writer.write_bool(false)?;
+        writer.write_bool(false)?;
+        writer.write_bool(false)?;
         write_vec2(writer, self.analog_move_vector)?;
         write_vec3(writer, self.camera_orientation)?;
         write_vec2(writer, self.raw_move_vector)?;
@@ -202,6 +246,11 @@ impl BedrockPacketCodec for PlayerAuthInputPacket {
         let interact_rotation = read_vec2(reader)?;
         let client_tick = reader.read_var_u64()?;
         let position_delta = read_vec3(reader)?;
+        let item_use_transaction = reader.read_bool()?;
+        let item_stack_request = reader.read_bool()?;
+        let block_actions = reader.read_bool()?;
+        let vehicle_rotation = reader.read_bool()?;
+        let predicted_vehicle = reader.read_bool()?;
 
         let packet = Self {
             rotation,
@@ -219,7 +268,13 @@ impl BedrockPacketCodec for PlayerAuthInputPacket {
             camera_orientation: PlayerAuthVec3::new(0.0, 0.0, 0.0),
             raw_move_vector: PlayerAuthVec2::new(0.0, 0.0),
         };
-        packet.reject_unsupported_optional_fields()?;
+        packet.validate_optional_presence(
+            item_use_transaction,
+            item_stack_request,
+            block_actions,
+            vehicle_rotation,
+            predicted_vehicle,
+        )?;
 
         let packet = Self {
             analog_move_vector: read_vec2(reader)?,
@@ -302,6 +357,25 @@ mod tests {
                 Err(CodecError::UnsupportedPacketFeature(_))
             ));
         }
+    }
+
+    #[test]
+    fn validates_optional_presence_markers_against_input_flags() {
+        let value = packet();
+        assert!(value
+            .validate_optional_presence(false, false, false, false, false)
+            .is_ok());
+        assert!(matches!(
+            value.validate_optional_presence(true, false, false, false, false),
+            Err(CodecError::InvalidPacketFields(_))
+        ));
+
+        let mut value = packet();
+        value.input_flags.push(34);
+        assert!(matches!(
+            value.validate_optional_presence(true, false, false, false, false),
+            Err(CodecError::UnsupportedPacketFeature(_))
+        ));
     }
 
     #[test]
