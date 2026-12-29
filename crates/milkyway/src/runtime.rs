@@ -17,7 +17,7 @@ use milkyway_protocol::bedrock::{
     ResourcePackStackPacket, ResourcePacksInfoPacket, SctpRecoveryProfile,
     ServerToClientHandshakePacket, StartGamePacket, LevelSettings, SpawnPosition, Writer,
     PlayerAuthInputPacket, CorrectPlayerMovePredictionPacket, PlayerMovementSettings,
-    LevelChunkPacket,
+    LevelChunkPacket, NetworkChunkPublisherUpdatePacket,
 };
 use milkyway_world::{BlockPos, Dimension, WorldSettings};
 use crate::{GameWorld, GameWorldError, PlayerSession, PlayerSessionRegistry, SessionError};
@@ -864,8 +864,9 @@ async fn run_login_exchange(
     };
     send_packet(connection, &start_game, version, Some(&compression)).await?;
 
-    let initial_chunks = config.game_world.chunk_packets_around(position, 2).await?;
+    let initial_chunks = config.game_world.chunk_packets_around(position, PLAYER_CHUNK_VIEW_RADIUS).await?;
     let mut chunk_stream = ChunkStreamState::new(position);
+    send_chunk_publisher_update(connection, position, version, &compression).await?;
     for chunk_packet in initial_chunks {
         send_packet(connection, &chunk_packet, version, Some(&compression)).await?;
     }
@@ -893,6 +894,26 @@ async fn run_login_exchange(
 }
 
 const PLAYER_CHUNK_VIEW_RADIUS: i32 = 2;
+const PLAYER_CHUNK_PUBLISHER_RADIUS: u32 =
+    (PLAYER_CHUNK_VIEW_RADIUS as u32 * 2 + 1) * 16;
+
+async fn send_chunk_publisher_update(
+    connection: &NetworkConnection,
+    position: milkyway_entity::Vec3,
+    version: ProtocolVersion,
+    compression: &BatchCompression,
+) -> Result<()> {
+    let packet = NetworkChunkPublisherUpdatePacket {
+        position: [
+            position.x.floor() as i32,
+            position.y.floor() as i32,
+            position.z.floor() as i32,
+        ],
+        radius: PLAYER_CHUNK_PUBLISHER_RADIUS,
+        saved_chunks: Vec::new(),
+    };
+    send_packet(connection, &packet, version, Some(compression)).await
+}
 
 struct ChunkStreamState {
     center: (i32, i32),
@@ -1050,6 +1071,13 @@ async fn run_play_session(
                             .game_world
                             .chunk_packets_around(movement.position, PLAYER_CHUNK_VIEW_RADIUS)
                             .await?;
+                        send_chunk_publisher_update(
+                            connection,
+                            movement.position,
+                            version,
+                            compression,
+                        )
+                        .await?;
                         for chunk_packet in chunk_stream.advance(movement.position, chunks) {
                             send_packet(connection, &chunk_packet, version, Some(compression))
                                 .await?;

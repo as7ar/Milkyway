@@ -15,6 +15,7 @@ pub const LEVEL_CHUNK_PACKET_ID: u32 = 58;
 pub const START_GAME_PACKET_ID: u32 = 11;
 pub const PLAYER_AUTH_INPUT_PACKET_ID: u32 = 144;
 pub const CORRECT_PLAYER_MOVE_PREDICTION_PACKET_ID: u32 = 161;
+pub const NETWORK_CHUNK_PUBLISHER_UPDATE_PACKET_ID: u32 = 121;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PacketDirection {
@@ -39,6 +40,14 @@ impl PacketDescriptor {
 }
 
 const PACKET_DESCRIPTORS: &[PacketDescriptor] = &[
+    PacketDescriptor {
+        id: NETWORK_CHUNK_PUBLISHER_UPDATE_PACKET_ID,
+        name: "NetworkChunkPublisherUpdate",
+        direction: PacketDirection::ServerToClient,
+        first_protocol: ProtocolVersion::V1_26_60,
+        last_protocol: ProtocolVersion::V1_26_70,
+    },
+
     PacketDescriptor {
         id: START_GAME_PACKET_ID,
         name: "StartGame",
@@ -202,7 +211,10 @@ mod tests {
             assert_eq!(request.direction, PacketDirection::ClientToServer);
             assert_eq!(settings.id, NETWORK_SETTINGS_PACKET_ID);
             assert_eq!(settings.direction, PacketDirection::ServerToClient);
-            assert_eq!(registry.packets().count(), 14);
+            assert_eq!(registry.packets().count(), 15);
+            let publisher = registry.get_by_id(NETWORK_CHUNK_PUBLISHER_UPDATE_PACKET_ID).unwrap();
+            assert_eq!(publisher.name, "NetworkChunkPublisherUpdate");
+            assert_eq!(publisher.direction, PacketDirection::ServerToClient);
             let movement = registry.get_by_id(PLAYER_AUTH_INPUT_PACKET_ID).unwrap();
             assert_eq!(movement.name, "PlayerAuthInput");
             assert_eq!(movement.direction, PacketDirection::ClientToServer);

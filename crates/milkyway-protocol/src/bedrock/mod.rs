@@ -4,6 +4,7 @@ mod chunks;
 mod compression;
 mod correct_player_move_prediction;
 mod packet;
+mod network_chunk_publisher_update;
 mod packets;
 mod player_auth_input;
 mod resource_packs;
@@ -25,6 +26,7 @@ pub use packet::{
     SERVER_TO_CLIENT_HANDSHAKE_PACKET_ID, PLAYER_AUTH_INPUT_PACKET_ID,
 };
 pub use correct_player_move_prediction::CorrectPlayerMovePredictionPacket;
+pub use network_chunk_publisher_update::{NetworkChunkPublisherUpdatePacket, MAX_CHUNK_PUBLISHER_RADIUS, MAX_SAVED_CHUNKS};
 pub use player_auth_input::{PlayerAuthInputPacket, PlayerAuthVec2, PlayerAuthVec3, MAX_PLAYER_AUTH_INPUT_FLAGS};
 pub use packets::{
     ClientToServerHandshakePacket, DisconnectMessages, DisconnectPacket, LoginAuthenticationType,
