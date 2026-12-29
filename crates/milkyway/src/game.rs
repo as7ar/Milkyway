@@ -36,7 +36,7 @@ pub enum GameWorldError {
     InvalidPlayerIdentity,
     #[error(transparent)]
     ChunkSerialization(#[from] milkyway_world::ChunkSerializationError),
-    #[error("requested player movement is invalid or exceeds the movement limit")]
+    #[error("requested player movement is invalid or outside world limits")]
     InvalidMovement,
     #[error("player input tick is duplicated, stale, or too far ahead")]
     InvalidInputTick,

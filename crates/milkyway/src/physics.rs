@@ -58,7 +58,6 @@ pub(crate) async fn simulate(
     input: &PlayerAuthInputPacket,
     state: &mut PlayerPhysicsState,
 ) -> Result<MovementResult, WorldError> {
-    state.jump_delay = state.jump_delay.saturating_sub(1);
     state.sprinting = input.has_input_flag(20) || input.has_input_flag(25);
     if input.has_input_flag(26) {
         state.sprinting = false;
@@ -90,6 +89,7 @@ pub(crate) async fn simulate(
         }
         state.jump_delay = JUMP_DELAY_TICKS;
     }
+    state.jump_delay = state.jump_delay.saturating_sub(1);
 
     let displacement = velocity;
     let (position, collisions) = move_with_collisions(world, world.settings().dimension, current.position, displacement).await?;
