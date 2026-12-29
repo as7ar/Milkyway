@@ -79,10 +79,7 @@ impl Transform {
     }
 
     pub fn validate(self) -> Result<(), EntityError> {
-        if !self.position.is_finite()
-            || !self.rotation.is_finite()
-            || !self.velocity.is_finite()
-        {
+        if !self.position.is_finite() || !self.rotation.is_finite() || !self.velocity.is_finite() {
             return Err(EntityError::NonFiniteTransform);
         }
         Ok(())
@@ -234,20 +231,14 @@ impl Entity {
         id: AttributeId,
         attribute: Attribute,
     ) -> Result<(), EntityError> {
-        if !self.attributes.contains_key(&id)
-            && self.attributes.len() >= MAX_ENTITY_ATTRIBUTES
-        {
+        if !self.attributes.contains_key(&id) && self.attributes.len() >= MAX_ENTITY_ATTRIBUTES {
             return Err(EntityError::AttributeLimitExceeded);
         }
         self.attributes.insert(id, attribute);
         Ok(())
     }
 
-    pub fn set_attribute_value(
-        &mut self,
-        id: AttributeId,
-        value: f32,
-    ) -> Result<(), EntityError> {
+    pub fn set_attribute_value(&mut self, id: AttributeId, value: f32) -> Result<(), EntityError> {
         self.attributes
             .get_mut(&id)
             .ok_or(EntityError::InvalidAttribute)?
@@ -359,7 +350,10 @@ mod tests {
         registry.insert(entity(2, 200)).unwrap();
         assert_eq!(registry.len(), 2);
         assert_eq!(
-            registry.get_by_runtime_id(EntityRuntimeId(100)).unwrap().id(),
+            registry
+                .get_by_runtime_id(EntityRuntimeId(100))
+                .unwrap()
+                .id(),
             EntityId(1)
         );
         assert_eq!(
@@ -401,10 +395,7 @@ mod tests {
             )
             .unwrap();
         entity.set_attribute_value(AttributeId(1), 12.5).unwrap();
-        assert_eq!(
-            entity.attributes()[&AttributeId(1)].current(),
-            12.5
-        );
+        assert_eq!(entity.attributes()[&AttributeId(1)].current(), 12.5);
         assert_eq!(
             entity.set_attribute_value(AttributeId(1), 21.0),
             Err(EntityError::InvalidAttribute)

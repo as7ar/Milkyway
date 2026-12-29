@@ -1,7 +1,7 @@
-use std::ffi::{CStr, c_char};
+use std::ffi::{c_char, CStr};
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::{Mutex, OnceLock, mpsc};
+use std::sync::{mpsc, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -32,13 +32,6 @@ unsafe fn read_c_string(pointer: *const c_char) -> std::result::Result<String, (
 }
 
 #[no_mangle]
-<<<<<<< HEAD
-pub extern "C" fn milkyway_start() -> i32 {
-    if server().start() {
-        0
-    } else {
-        1
-=======
 pub unsafe extern "C" fn milkyway_start_with_config(
     bind_address: *const c_char,
     identity_path: *const c_char,
@@ -61,9 +54,14 @@ pub unsafe extern "C" fn milkyway_start_with_config(
         PathBuf::from(identity_path),
         allow_unauthenticated != 0,
     );
-    let mut state = server().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut state = server()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
 
-    if state.as_ref().is_some_and(|handle| !handle.thread.is_finished()) {
+    if state
+        .as_ref()
+        .is_some_and(|handle| !handle.thread.is_finished())
+    {
         return 1;
     }
     if let Some(previous) = state.take() {
@@ -95,7 +93,10 @@ pub unsafe extern "C" fn milkyway_start_with_config(
                 };
                 let local_addr = server.local_addr();
                 let _ = ready_tx.send(Ok(local_addr));
-                server.run(shutdown_rx).await.map_err(|error| error.to_string())
+                server
+                    .run(shutdown_rx)
+                    .await
+                    .map_err(|error| error.to_string())
             })
         }) {
         Ok(thread) => thread,
@@ -120,20 +121,15 @@ pub unsafe extern "C" fn milkyway_start_with_config(
             drop(thread);
             3
         }
->>>>>>> f366c05adb4bac7e52180fc365a910dfb86e86be
     }
 }
 
 #[no_mangle]
 pub extern "C" fn milkyway_stop() -> i32 {
-<<<<<<< HEAD
-    if server().stop() {
-        0
-    } else {
-        1
-=======
     let handle = {
-        let mut state = server().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut state = server()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         state.take()
     };
     let Some(handle) = handle else {
@@ -144,32 +140,34 @@ pub extern "C" fn milkyway_stop() -> i32 {
     match handle.thread.join() {
         Ok(Ok(())) => 0,
         Ok(Err(_)) | Err(_) => 2,
->>>>>>> f366c05adb4bac7e52180fc365a910dfb86e86be
     }
 }
 
 #[no_mangle]
 pub extern "C" fn milkyway_is_running() -> i32 {
-<<<<<<< HEAD
-    if server().is_running() {
-=======
-    let state = server().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    if state.as_ref().is_some_and(|handle| !handle.thread.is_finished()) {
->>>>>>> f366c05adb4bac7e52180fc365a910dfb86e86be
+    let state = server()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if state
+        .as_ref()
+        .is_some_and(|handle| !handle.thread.is_finished())
+    {
         1
     } else {
         0
     }
-<<<<<<< HEAD
-=======
 }
 
 #[no_mangle]
 pub extern "C" fn milkyway_bound_port() -> u32 {
-    let state = server().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    state.as_ref().map(|handle| u32::from(handle.local_addr.port())).unwrap_or(0)
+    let state = server()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    state
+        .as_ref()
+        .map(|handle| u32::from(handle.local_addr.port()))
+        .unwrap_or(0)
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -190,13 +188,8 @@ mod tests {
         )
         .unwrap();
 
-        let result = unsafe {
-            milkyway_start_with_config(
-                bind_address.as_ptr(),
-                identity_path.as_ptr(),
-                1,
-            )
-        };
+        let result =
+            unsafe { milkyway_start_with_config(bind_address.as_ptr(), identity_path.as_ptr(), 1) };
         assert_eq!(result, 0);
         assert_eq!(milkyway_is_running(), 1);
         assert_ne!(milkyway_bound_port(), 0);
@@ -205,5 +198,4 @@ mod tests {
         assert_eq!(milkyway_is_running(), 0);
         assert_eq!(milkyway_bound_port(), 0);
     }
->>>>>>> f366c05adb4bac7e52180fc365a910dfb86e86be
 }

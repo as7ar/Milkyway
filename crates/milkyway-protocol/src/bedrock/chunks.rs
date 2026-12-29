@@ -74,8 +74,8 @@ impl BedrockPacketCodec for LevelChunkPacket {
             None
         };
         let cache_enabled = reader.read_bool()?;
-        let metadata_count = usize::try_from(reader.read_var_u32()?)
-            .map_err(|_| CodecError::LengthOverflow)?;
+        let metadata_count =
+            usize::try_from(reader.read_var_u32()?).map_err(|_| CodecError::LengthOverflow)?;
         if metadata_count > MAX_CACHE_METADATA_ENTRIES {
             return Err(CodecError::LengthLimitExceeded {
                 length: metadata_count,
@@ -182,7 +182,10 @@ mod tests {
             let mut writer = Writer::default();
             packet.encode_payload(version, &mut writer).unwrap();
             let mut reader = Reader::new(writer.as_slice());
-            assert_eq!(LevelChunkPacket::decode_payload(version, &mut reader).unwrap(), packet);
+            assert_eq!(
+                LevelChunkPacket::decode_payload(version, &mut reader).unwrap(),
+                packet
+            );
         }
     }
 
@@ -194,7 +197,9 @@ mod tests {
             ..LevelChunkPacket::default()
         };
         let mut writer = Writer::default();
-        packet.encode_payload(ProtocolVersion::V1_26_70, &mut writer).unwrap();
+        packet
+            .encode_payload(ProtocolVersion::V1_26_70, &mut writer)
+            .unwrap();
         let mut reader = Reader::new(writer.as_slice());
         assert_eq!(
             LevelChunkPacket::decode_payload(ProtocolVersion::V1_26_70, &mut reader).unwrap(),
@@ -233,12 +238,16 @@ mod tests {
             ..LevelChunkPacket::default()
         };
         let mut writer = Writer::default();
-        assert!(packet.encode_payload(ProtocolVersion::V1_26_70, &mut writer).is_err());
+        assert!(packet
+            .encode_payload(ProtocolVersion::V1_26_70, &mut writer)
+            .is_err());
 
         let packet = LevelChunkPacket {
             serialized_chunk_data: vec![0; MAX_LEVEL_CHUNK_DATA_SIZE + 1],
             ..LevelChunkPacket::default()
         };
-        assert!(packet.encode_payload(ProtocolVersion::V1_26_70, &mut Writer::default()).is_err());
+        assert!(packet
+            .encode_payload(ProtocolVersion::V1_26_70, &mut Writer::default())
+            .is_err());
     }
 }

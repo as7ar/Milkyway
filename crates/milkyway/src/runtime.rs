@@ -3,15 +3,18 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use milkyway_auth::{AuthError, BedrockHandshakeSigner, MojangTokenVerifier, MOJANG_ISSUER};
-use milkyway_network::{Channel, ClientAuth, ClientIdentity, Jwt, Message, NetworkConfig, NetworkConnection, NetworkError, NetworkServer, TokenVerifier};
+use milkyway_network::{
+    Channel, ClientAuth, ClientIdentity, Jwt, Message, NetworkConfig, NetworkConnection,
+    NetworkError, NetworkServer, TokenVerifier,
+};
 use milkyway_protocol::bedrock::{
-    BatchCompression, BatchError, BedrockBatch, BedrockPacket, ClientToServerHandshakePacket,
-    CodecError, CompressionError, DisconnectMessages, DisconnectPacket, LoginAuthenticationType,
-    LoginPacket, NetworkSettingsPacket, PlayStatus, PlayStatusPacket, ResourcePackClientResponse,
-    ResourcePackClientResponsePacket, ResourcePackStackPacket, ResourcePacksInfoPacket,
-    ServerToClientHandshakePacket,
-    PacketCompressionAlgorithm, ProtocolVersion, Reader, RequestNetworkSettingsPacket,
-    SctpRecoveryProfile, Writer, BedrockPacketCodec,
+    BatchCompression, BatchError, BedrockBatch, BedrockPacket, BedrockPacketCodec,
+    ClientToServerHandshakePacket, CodecError, CompressionError, DisconnectMessages,
+    DisconnectPacket, LoginAuthenticationType, LoginPacket, NetworkSettingsPacket,
+    PacketCompressionAlgorithm, PlayStatus, PlayStatusPacket, ProtocolVersion, Reader,
+    RequestNetworkSettingsPacket, ResourcePackClientResponse, ResourcePackClientResponsePacket,
+    ResourcePackStackPacket, ResourcePacksInfoPacket, SctpRecoveryProfile,
+    ServerToClientHandshakePacket, Writer,
 };
 use tokio::sync::watch;
 use tokio::task::{JoinError, JoinSet};
@@ -101,8 +104,7 @@ impl ServerRuntime {
             && !matches!(
                 &network_config.transport.client_auth,
                 ClientAuth::Required(_)
-            )
-        {
+            ) {
             Some(MojangTokenVerifier::fetch().await?)
         } else {
             None
@@ -194,7 +196,10 @@ impl ServerRuntime {
                 log_session_result(joined);
             }
         };
-        if timeout(self.config.shutdown_timeout, cleanup).await.is_err() {
+        if timeout(self.config.shutdown_timeout, cleanup)
+            .await
+            .is_err()
+        {
             sessions.abort_all();
             while let Some(joined) = sessions.join_next().await {
                 log_session_result(joined);
@@ -211,7 +216,10 @@ impl ServerRuntime {
             let _ = shutdown.send(true);
         }
         if let Some(mut task) = self.auth_refresh_task.take() {
-            if timeout(self.config.shutdown_timeout, &mut task).await.is_err() {
+            if timeout(self.config.shutdown_timeout, &mut task)
+                .await
+                .is_err()
+            {
                 task.abort();
                 let _ = task.await;
             }
@@ -258,7 +266,9 @@ async fn run_login_exchange(
         ProtocolVersion::V1_26_60,
         None,
         "Timed out waiting for RequestNetworkSettings.",
-    ).await? else {
+    )
+    .await?
+    else {
         return Ok(());
     };
     if message.channel != Channel::Reliable {
@@ -336,14 +346,15 @@ async fn run_login_exchange(
         client_throttle_enabled: false,
         client_throttle_threshold: 0,
         client_throttle_scalar: 0.0,
-        sctp_recovery_profile: (version.number() >= 2259)
-            .then_some(SctpRecoveryProfile::Default),
+        sctp_recovery_profile: (version.number() >= 2259).then_some(SctpRecoveryProfile::Default),
     };
     let settings_batch = encode_packet(&settings, version)?;
     connection.send(&settings_batch).await?;
 
-    let compression =
-        BatchCompression::negotiated(PacketCompressionAlgorithm::Zlib, config.compression_threshold);
+    let compression = BatchCompression::negotiated(
+        PacketCompressionAlgorithm::Zlib,
+        config.compression_threshold,
+    );
     let Some(message) = receive_message_or_disconnect(
         connection,
         shutdown,
@@ -351,7 +362,9 @@ async fn run_login_exchange(
         version,
         Some(&compression),
         "Timed out waiting for Login.",
-    ).await? else {
+    )
+    .await?
+    else {
         return Ok(());
     };
     if message.channel != Channel::Reliable {
@@ -409,7 +422,10 @@ async fn run_login_exchange(
     let mut reader = Reader::new(&batch.packets()[0].payload);
     let login = match LoginPacket::decode_payload(version, &mut reader) {
         Ok(login) => login,
-        Err(CodecError::VersionFieldMismatch { field: "client_network_version", .. }) => {
+        Err(CodecError::VersionFieldMismatch {
+            field: "client_network_version",
+            ..
+        }) => {
             send_disconnect(
                 connection,
                 version,
@@ -450,7 +466,9 @@ async fn run_login_exchange(
         token: config.handshake_signer.create_token()?,
     };
     let handshake_batch = encode_packet(&handshake, version)?;
-    connection.send(&compression.encode(&handshake_batch)?).await?;
+    connection
+        .send(&compression.encode(&handshake_batch)?)
+        .await?;
 
     let Some(message) = receive_message_or_disconnect(
         connection,
@@ -460,7 +478,8 @@ async fn run_login_exchange(
         Some(&compression),
         "Timed out waiting for ClientToServerHandshake.",
     )
-    .await? else {
+    .await?
+    else {
         return Ok(());
     };
     if message.channel != Channel::Reliable {
@@ -556,7 +575,8 @@ async fn run_login_exchange(
         ResourcePackClientResponsePacket::ID as u16,
         "Timed out waiting for ResourcePackClientResponse.",
     )
-    .await? else {
+    .await?
+    else {
         return Ok(());
     };
     let mut reader = Reader::new(&response.payload);
@@ -607,7 +627,8 @@ async fn run_login_exchange(
                 Some(&compression),
                 "Timed out waiting for resource pack download completion.",
             )
-            .await? else {
+            .await?
+            else {
                 return Ok(());
             };
             if message.channel != Channel::Reliable {
@@ -708,7 +729,8 @@ async fn run_login_exchange(
         ResourcePackClientResponsePacket::ID as u16,
         "Timed out waiting for resource pack stack completion.",
     )
-    .await? else {
+    .await?
+    else {
         return Ok(());
     };
     let mut reader = Reader::new(&response.payload);
@@ -740,7 +762,9 @@ async fn run_login_exchange(
 }
 
 fn is_mojang_identity_domain(domain: &str) -> bool {
-    domain.trim_end_matches('/').eq_ignore_ascii_case(MOJANG_ISSUER.trim_end_matches('/'))
+    domain
+        .trim_end_matches('/')
+        .eq_ignore_ascii_case(MOJANG_ISSUER.trim_end_matches('/'))
 }
 
 #[derive(Debug)]
@@ -788,8 +812,7 @@ fn authenticate_login(
         }
     }
 
-    let client_jwt = Jwt::parse(&login.tokens.client)
-        .map_err(|_| "Invalid client-data JWT.")?;
+    let client_jwt = Jwt::parse(&login.tokens.client).map_err(|_| "Invalid client-data JWT.")?;
     if client_jwt.alg() != identity.public_key.alg() {
         return Err("Client-data JWT uses an unexpected signature algorithm.");
     }
@@ -807,10 +830,7 @@ fn authenticate_login(
         return Err("Client-data JWT is missing its expiration.");
     }
 
-    Ok(AuthenticatedLogin {
-        xuid,
-        display_name,
-    })
+    Ok(AuthenticatedLogin { xuid, display_name })
 }
 
 fn claim_string(claims: &serde_json::Value, names: &[&str]) -> Option<String> {
@@ -855,7 +875,8 @@ async fn receive_packet(
         Some(compression),
         timeout_message,
     )
-    .await? else {
+    .await?
+    else {
         return Ok(None);
     };
 
@@ -1000,11 +1021,7 @@ fn encode_packet<P: milkyway_protocol::bedrock::BedrockPacketCodec>(
     let mut writer = Writer::default();
     packet.encode_payload(version, &mut writer)?;
     let id = u16::try_from(P::ID).map_err(|_| ServerError::PacketIdOutOfRange(P::ID))?;
-    Ok(BedrockBatch::from_packets(vec![BedrockPacket::new(
-        id,
-        writer.into_inner(),
-    )?])
-    .encode()?)
+    Ok(BedrockBatch::from_packets(vec![BedrockPacket::new(id, writer.into_inner())?]).encode()?)
 }
 
 fn log_session_result(joined: std::result::Result<Result<()>, JoinError>) {
@@ -1018,9 +1035,11 @@ fn log_session_result(joined: std::result::Result<Result<()>, JoinError>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mcbrs_nethernet::identity::jose::{sign_jwt, unix_now, SigningKey};
+    use mcbrs_nethernet::{
+        ClientCredentials, JwkSetVerifier, NetherNetClient, NetherNetClientConfig, ServerInfo,
+    };
     use milkyway_auth::MOJANG_AUDIENCE;
-    use mcbrs_nethernet::{ClientCredentials, JwkSetVerifier, NetherNetClient, NetherNetClientConfig, ServerInfo};
-    use mcbrs_nethernet::identity::jose::{SigningKey, sign_jwt, unix_now};
     use std::net::SocketAddr;
     use tempfile::tempdir;
     use tokio::time::timeout;
@@ -1065,12 +1084,8 @@ mod tests {
         (login, identity, verifier)
     }
 
-    fn replace_login_game_token(
-        login: &mut LoginPacket,
-        token: String,
-    ) {
-        let mut envelope: serde_json::Value =
-            serde_json::from_str(&login.tokens.identity).unwrap();
+    fn replace_login_game_token(login: &mut LoginPacket, token: String) {
+        let mut envelope: serde_json::Value = serde_json::from_str(&login.tokens.identity).unwrap();
         envelope["Token"] = serde_json::Value::String(token);
         login.tokens.identity = envelope.to_string();
     }
@@ -1078,8 +1093,7 @@ mod tests {
     #[test]
     fn authenticates_login_only_when_signaling_and_login_identities_match() {
         let (login, identity, verifier) = authenticated_login_fixture();
-        let authenticated =
-            authenticate_login(&login, Some(&identity), Some(&verifier)).unwrap();
+        let authenticated = authenticate_login(&login, Some(&identity), Some(&verifier)).unwrap();
         assert_eq!(authenticated.xuid, "2535400000000042");
         assert_eq!(authenticated.display_name.as_deref(), Some("MilkyWayTest"));
     }
@@ -1097,8 +1111,7 @@ mod tests {
     #[test]
     fn rejects_guest_authentication_envelopes() {
         let (mut login, identity, verifier) = authenticated_login_fixture();
-        let mut envelope: serde_json::Value =
-            serde_json::from_str(&login.tokens.identity).unwrap();
+        let mut envelope: serde_json::Value = serde_json::from_str(&login.tokens.identity).unwrap();
         envelope["AuthenticationType"] = serde_json::Value::from(1);
         login.tokens.identity = envelope.to_string();
         assert_eq!(
@@ -1183,10 +1196,8 @@ mod tests {
     fn rejects_client_data_jwt_signed_by_another_key() {
         let (mut login, identity, verifier) = authenticated_login_fixture();
         let other_key = SigningKey::generate();
-        login.tokens.client = sign_jwt(
-            &other_key,
-            &serde_json::json!({ "exp": unix_now() + 3600 }),
-        );
+        login.tokens.client =
+            sign_jwt(&other_key, &serde_json::json!({ "exp": unix_now() + 3600 }));
         assert_eq!(
             authenticate_login(&login, Some(&identity), Some(&verifier)).unwrap_err(),
             "Client-data JWT signature is invalid."
@@ -1212,13 +1223,10 @@ mod tests {
         })
         .unwrap();
         let url = format!("http://{addr}");
-        let (connection, _) = timeout(
-            Duration::from_secs(15),
-            client.connect(&url, name),
-        )
-        .await
-        .unwrap()
-        .unwrap();
+        let (connection, _) = timeout(Duration::from_secs(15), client.connect(&url, name))
+            .await
+            .unwrap()
+            .unwrap();
         connection
     }
 
@@ -1235,13 +1243,10 @@ mod tests {
         })
         .unwrap();
         let url = format!("http://{addr}");
-        let (connection, _) = timeout(
-            Duration::from_secs(15),
-            client.connect(&url, name),
-        )
-        .await
-        .unwrap()
-        .unwrap();
+        let (connection, _) = timeout(Duration::from_secs(15), client.connect(&url, name))
+            .await
+            .unwrap()
+            .unwrap();
         connection
     }
 
@@ -1294,31 +1299,36 @@ mod tests {
         assert_eq!(settings_batch.packets()[0].id, 143);
         let mut reader = Reader::new(&settings_batch.packets()[0].payload);
         let settings =
-            NetworkSettingsPacket::decode_payload(ProtocolVersion::V1_26_60, &mut reader)
-                .unwrap();
-        assert_eq!(settings.compression_algorithm, PacketCompressionAlgorithm::Zlib);
+            NetworkSettingsPacket::decode_payload(ProtocolVersion::V1_26_60, &mut reader).unwrap();
+        assert_eq!(
+            settings.compression_algorithm,
+            PacketCompressionAlgorithm::Zlib
+        );
         assert_eq!(settings.compression_threshold, 1);
 
-        let compression =
-            BatchCompression::negotiated(PacketCompressionAlgorithm::Zlib, 1);
+        let compression = BatchCompression::negotiated(PacketCompressionAlgorithm::Zlib, 1);
         let login = LoginPacket {
             client_network_version: 2225,
             tokens: milkyway_protocol::bedrock::LoginTokens {
-                identity: r#"{"AuthenticationType":0,"Token":"token","Certificate":"{\"chain\":[]}"}"#.to_owned(),
+                identity:
+                    r#"{"AuthenticationType":0,"Token":"token","Certificate":"{\"chain\":[]}"}"#
+                        .to_owned(),
                 client: "client.jwt".to_owned(),
             },
         };
         let login_batch = encode_packet(&login, ProtocolVersion::V1_26_60).unwrap();
-        client.send(&compression.encode(&login_batch).unwrap()).await.unwrap();
+        client
+            .send(&compression.encode(&login_batch).unwrap())
+            .await
+            .unwrap();
 
         let disconnect_message = timeout(Duration::from_secs(5), client.recv())
             .await
             .unwrap()
             .unwrap();
-        let disconnect_batch = BedrockBatch::decode(
-            &compression.decode(&disconnect_message.payload).unwrap(),
-        )
-        .unwrap();
+        let disconnect_batch =
+            BedrockBatch::decode(&compression.decode(&disconnect_message.payload).unwrap())
+                .unwrap();
         assert_eq!(disconnect_batch.packets()[0].id, 5);
         let mut reader = Reader::new(&disconnect_batch.packets()[0].payload);
         let disconnect =
@@ -1384,10 +1394,12 @@ mod tests {
             .unwrap()
             .unwrap();
         let settings_batch = BedrockBatch::decode(&settings_message.payload).unwrap();
-        assert_eq!(settings_batch.packets()[0].id, NetworkSettingsPacket::ID as u16);
+        assert_eq!(
+            settings_batch.packets()[0].id,
+            NetworkSettingsPacket::ID as u16
+        );
 
-        let compression =
-            BatchCompression::negotiated(PacketCompressionAlgorithm::Zlib, 1);
+        let compression = BatchCompression::negotiated(PacketCompressionAlgorithm::Zlib, 1);
         let client_data_token = sign_jwt(
             &client_key,
             &serde_json::json!({ "exp": unix_now() + 3600 }),
@@ -1405,16 +1417,17 @@ mod tests {
             },
         };
         let login_batch = encode_packet(&login, version).unwrap();
-        client.send(&compression.encode(&login_batch).unwrap()).await.unwrap();
+        client
+            .send(&compression.encode(&login_batch).unwrap())
+            .await
+            .unwrap();
 
         let handshake_message = timeout(Duration::from_secs(5), client.recv())
             .await
             .unwrap()
             .unwrap();
-        let handshake_batch = BedrockBatch::decode(
-            &compression.decode(&handshake_message.payload).unwrap(),
-        )
-        .unwrap();
+        let handshake_batch =
+            BedrockBatch::decode(&compression.decode(&handshake_message.payload).unwrap()).unwrap();
         assert_eq!(
             handshake_batch.packets()[0].id,
             ServerToClientHandshakePacket::ID as u16
@@ -1434,14 +1447,18 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        let login_success_batch = BedrockBatch::decode(
-            &compression.decode(&login_success_message.payload).unwrap(),
-        )
-        .unwrap();
-        assert_eq!(login_success_batch.packets()[0].id, PlayStatusPacket::ID as u16);
+        let login_success_batch =
+            BedrockBatch::decode(&compression.decode(&login_success_message.payload).unwrap())
+                .unwrap();
+        assert_eq!(
+            login_success_batch.packets()[0].id,
+            PlayStatusPacket::ID as u16
+        );
         let mut reader = Reader::new(&login_success_batch.packets()[0].payload);
         assert_eq!(
-            PlayStatusPacket::decode_payload(version, &mut reader).unwrap().status,
+            PlayStatusPacket::decode_payload(version, &mut reader)
+                .unwrap()
+                .status,
             PlayStatus::LoginSuccess
         );
 
@@ -1449,19 +1466,20 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        let resource_info_batch = BedrockBatch::decode(
-            &compression.decode(&resource_info_message.payload).unwrap(),
-        )
-        .unwrap();
+        let resource_info_batch =
+            BedrockBatch::decode(&compression.decode(&resource_info_message.payload).unwrap())
+                .unwrap();
         assert_eq!(
             resource_info_batch.packets()[0].id,
             ResourcePacksInfoPacket::ID as u16
         );
         let mut reader = Reader::new(&resource_info_batch.packets()[0].payload);
-        assert!(ResourcePacksInfoPacket::decode_payload(version, &mut reader)
-            .unwrap()
-            .resource_packs
-            .is_empty());
+        assert!(
+            ResourcePacksInfoPacket::decode_payload(version, &mut reader)
+                .unwrap()
+                .resource_packs
+                .is_empty()
+        );
 
         let downloading_finished = encode_packet(
             &ResourcePackClientResponsePacket {
@@ -1479,11 +1497,12 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        let stack_batch = BedrockBatch::decode(
-            &compression.decode(&stack_message.payload).unwrap(),
-        )
-        .unwrap();
-        assert_eq!(stack_batch.packets()[0].id, ResourcePackStackPacket::ID as u16);
+        let stack_batch =
+            BedrockBatch::decode(&compression.decode(&stack_message.payload).unwrap()).unwrap();
+        assert_eq!(
+            stack_batch.packets()[0].id,
+            ResourcePackStackPacket::ID as u16
+        );
         let mut reader = Reader::new(&stack_batch.packets()[0].payload);
         let stack = ResourcePackStackPacket::decode_payload(version, &mut reader).unwrap();
         assert!(stack.texture_packs.is_empty());
@@ -1505,11 +1524,13 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        let disconnect_batch = BedrockBatch::decode(
-            &compression.decode(&disconnect_message.payload).unwrap(),
-        )
-        .unwrap();
-        assert_eq!(disconnect_batch.packets()[0].id, DisconnectPacket::ID as u16);
+        let disconnect_batch =
+            BedrockBatch::decode(&compression.decode(&disconnect_message.payload).unwrap())
+                .unwrap();
+        assert_eq!(
+            disconnect_batch.packets()[0].id,
+            DisconnectPacket::ID as u16
+        );
         let mut reader = Reader::new(&disconnect_batch.packets()[0].payload);
         let disconnect = DisconnectPacket::decode_payload(version, &mut reader).unwrap();
         assert_eq!(disconnect.reason, 46);
@@ -1553,8 +1574,7 @@ mod tests {
             .unwrap()
             .unwrap();
 
-        let compression =
-            BatchCompression::negotiated(PacketCompressionAlgorithm::Zlib, 256);
+        let compression = BatchCompression::negotiated(PacketCompressionAlgorithm::Zlib, 256);
         let login = LoginPacket {
             client_network_version: ProtocolVersion::V1_26_70.number() as i32,
             tokens: milkyway_protocol::bedrock::LoginTokens {
@@ -1563,16 +1583,16 @@ mod tests {
             },
         };
         let login_batch = encode_packet(&login, ProtocolVersion::V1_26_70).unwrap();
-        client.send(&compression.encode(&login_batch).unwrap()).await.unwrap();
+        client
+            .send(&compression.encode(&login_batch).unwrap())
+            .await
+            .unwrap();
 
         let response = timeout(Duration::from_secs(5), client.recv())
             .await
             .unwrap()
             .unwrap();
-        let batch = BedrockBatch::decode(
-            &compression.decode(&response.payload).unwrap(),
-        )
-        .unwrap();
+        let batch = BedrockBatch::decode(&compression.decode(&response.payload).unwrap()).unwrap();
         assert_eq!(batch.packets()[0].id, DisconnectPacket::ID as u16);
         let mut reader = Reader::new(&batch.packets()[0].payload);
         let disconnect = DisconnectPacket::decode_payload(version, &mut reader).unwrap();
@@ -1610,7 +1630,10 @@ mod tests {
             .unwrap()
             .unwrap()
             .unwrap();
-        assert!(timeout(Duration::from_secs(5), client.recv()).await.unwrap().is_none());
+        assert!(timeout(Duration::from_secs(5), client.recv())
+            .await
+            .unwrap()
+            .is_none());
     }
 
     #[tokio::test]
@@ -1645,12 +1668,8 @@ mod tests {
         let addr = runtime.local_addr();
         let (shutdown, shutdown_rx) = watch::channel(false);
         let task = tokio::spawn(runtime.run(shutdown_rx));
-        let client = connect_authenticated(
-            addr,
-            "milkyway-runtime-handshake-timeout",
-            credentials,
-        )
-        .await;
+        let client =
+            connect_authenticated(addr, "milkyway-runtime-handshake-timeout", credentials).await;
 
         let version = ProtocolVersion::V1_26_60;
         let request = encode_packet(
@@ -1666,8 +1685,7 @@ mod tests {
             .unwrap()
             .unwrap();
 
-        let compression =
-            BatchCompression::negotiated(PacketCompressionAlgorithm::Zlib, 1);
+        let compression = BatchCompression::negotiated(PacketCompressionAlgorithm::Zlib, 1);
         let client_token = sign_jwt(
             &client_key,
             &serde_json::json!({ "exp": unix_now() + 3600 }),
@@ -1705,10 +1723,9 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        let disconnect_batch = BedrockBatch::decode(
-            &compression.decode(&disconnect_message.payload).unwrap(),
-        )
-        .unwrap();
+        let disconnect_batch =
+            BedrockBatch::decode(&compression.decode(&disconnect_message.payload).unwrap())
+                .unwrap();
         assert_eq!(
             disconnect_batch.packets()[0].id,
             DisconnectPacket::ID as u16
@@ -1742,9 +1759,11 @@ mod tests {
         let task = tokio::spawn(runtime.run(shutdown_rx));
         let client = connect(addr, "milkyway-runtime-malformed-settings").await;
 
-        let malformed = BedrockBatch::from_packets(vec![
-            BedrockPacket::new(RequestNetworkSettingsPacket::ID as u16, Vec::new()).unwrap(),
-        ])
+        let malformed = BedrockBatch::from_packets(vec![BedrockPacket::new(
+            RequestNetworkSettingsPacket::ID as u16,
+            Vec::new(),
+        )
+        .unwrap()])
         .encode()
         .unwrap();
         client.send(&malformed).await.unwrap();
@@ -1820,9 +1839,12 @@ mod tests {
             connect(addr, "milkyway-runtime-second")
         );
         let request = encode_packet(
-            &RequestNetworkSettingsPacket { client_network_version: 2225 },
+            &RequestNetworkSettingsPacket {
+                client_network_version: 2225,
+            },
             ProtocolVersion::V1_26_60,
-        ).unwrap();
+        )
+        .unwrap();
         first.send(&request).await.unwrap();
         second.send(&request).await.unwrap();
 
@@ -1844,5 +1866,4 @@ mod tests {
             .unwrap()
             .unwrap();
     }
-
 }

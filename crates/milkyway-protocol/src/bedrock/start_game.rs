@@ -422,7 +422,9 @@ fn encode_level_settings(settings: &LevelSettings, writer: &mut Writer) -> Resul
             }
             GameRuleValue::Float(value) => {
                 if !value.is_finite() {
-                    return Err(CodecError::InvalidPacketFields("game rule float must be finite"));
+                    return Err(CodecError::InvalidPacketFields(
+                        "game rule float must be finite",
+                    ));
                 }
                 writer.write_var_u32(3)?;
                 writer.write_f32_le(*value)?;
@@ -512,7 +514,11 @@ fn decode_level_settings(reader: &mut Reader<'_>) -> Result<LevelSettings> {
             1 => GameRuleValue::Bool(reader.read_bool()?),
             2 => GameRuleValue::Int(reader.read_i32_le()?),
             3 => GameRuleValue::Float(reader.read_f32_le()?),
-            _ => return Err(CodecError::InvalidPacketFields("unknown game rule value variant")),
+            _ => {
+                return Err(CodecError::InvalidPacketFields(
+                    "unknown game rule value variant",
+                ))
+            }
         };
         game_rules.push(GameRule {
             name,
@@ -521,8 +527,8 @@ fn decode_level_settings(reader: &mut Reader<'_>) -> Result<LevelSettings> {
         });
     }
 
-    let experiment_count = usize::try_from(reader.read_u32_le()?)
-        .map_err(|_| CodecError::LengthOverflow)?;
+    let experiment_count =
+        usize::try_from(reader.read_u32_le()?).map_err(|_| CodecError::LengthOverflow)?;
     if experiment_count > MAX_START_GAME_EXPERIMENTS {
         return Err(CodecError::LengthLimitExceeded {
             length: experiment_count,
@@ -661,9 +667,12 @@ fn validate_packet(packet: &StartGamePacket) -> Result<()> {
             limit: MAX_START_GAME_EXPERIMENTS,
         });
     }
-    if packet.settings.game_rules.iter().any(|rule| {
-        matches!(&rule.value, GameRuleValue::Float(value) if !value.is_finite())
-    }) {
+    if packet
+        .settings
+        .game_rules
+        .iter()
+        .any(|rule| matches!(&rule.value, GameRuleValue::Float(value) if !value.is_finite()))
+    {
         return Err(CodecError::InvalidPacketFields(
             "game rule float values must be finite",
         ));
@@ -713,7 +722,11 @@ mod tests {
                 dimension: 0,
                 generator_type: 1,
                 game_type: 0,
-                default_spawn: SpawnPosition { x: -10, y: 64, z: 20 },
+                default_spawn: SpawnPosition {
+                    x: -10,
+                    y: 64,
+                    z: 20,
+                },
                 game_rules: vec![
                     GameRule {
                         name: "doDaylightCycle".to_owned(),
@@ -744,7 +757,10 @@ mod tests {
             let mut writer = Writer::default();
             packet.encode_payload(version, &mut writer).unwrap();
             let mut reader = Reader::new(writer.as_slice());
-            assert_eq!(StartGamePacket::decode_payload(version, &mut reader).unwrap(), packet);
+            assert_eq!(
+                StartGamePacket::decode_payload(version, &mut reader).unwrap(),
+                packet
+            );
         }
     }
 
@@ -774,7 +790,9 @@ mod tests {
             MAX_START_GAME_EXPERIMENTS + 1
         ];
         let mut writer = Writer::default();
-        assert!(packet.encode_payload(ProtocolVersion::V1_26_70, &mut writer).is_err());
+        assert!(packet
+            .encode_payload(ProtocolVersion::V1_26_70, &mut writer)
+            .is_err());
         assert!(writer.is_empty());
     }
 }

@@ -2,10 +2,10 @@ use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
-use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine;
 use futures_util::StreamExt;
-use ring::signature::{RSA_PKCS1_2048_8192_SHA256, RsaPublicKeyComponents};
+use ring::signature::{RsaPublicKeyComponents, RSA_PKCS1_2048_8192_SHA256};
 use serde::Deserialize;
 use serde_json::Value;
 use tokio::sync::watch;
@@ -96,9 +96,8 @@ impl BedrockHandshakeSigner {
     pub fn from_pkcs8_pem(pem: &str) -> Result<Self, AuthError> {
         use p384::pkcs8::EncodePublicKey as _;
 
-        let signing_key =
-            mcbrs_nethernet::identity::jose::SigningKey::from_pkcs8_pem(pem)
-                .map_err(|error| AuthError::InvalidServerIdentityKey(error.to_string()))?;
+        let signing_key = mcbrs_nethernet::identity::jose::SigningKey::from_pkcs8_pem(pem)
+            .map_err(|error| AuthError::InvalidServerIdentityKey(error.to_string()))?;
         let verifying_key = signing_key.verifying_key();
         let mcbrs_nethernet::identity::jose::VerifyingKey::Es384(verifying_key) = verifying_key
         else {
@@ -106,10 +105,9 @@ impl BedrockHandshakeSigner {
                 "server identity key must use P-384".to_owned(),
             ));
         };
-        let public_key = p384::PublicKey::from_sec1_bytes(
-            verifying_key.to_encoded_point(false).as_bytes(),
-        )
-        .map_err(|error| AuthError::InvalidServerIdentityKey(error.to_string()))?;
+        let public_key =
+            p384::PublicKey::from_sec1_bytes(verifying_key.to_encoded_point(false).as_bytes())
+                .map_err(|error| AuthError::InvalidServerIdentityKey(error.to_string()))?;
         let public_key_der = public_key
             .to_public_key_der()
             .map_err(|error| AuthError::InvalidServerIdentityKey(error.to_string()))?;
@@ -162,17 +160,23 @@ impl MojangTokenVerifier {
         let metadata: OpenIdConfiguration =
             fetch_json(&client, OPENID_CONFIGURATION_URL, MAX_METADATA_BYTES).await?;
         if metadata.issuer != MOJANG_ISSUER {
-            return Err(AuthError::InvalidMetadata("issuer does not match the expected issuer"));
+            return Err(AuthError::InvalidMetadata(
+                "issuer does not match the expected issuer",
+            ));
         }
         if metadata.jwks_uri != JWKS_URL {
-            return Err(AuthError::InvalidMetadata("JWKS URI does not match the expected endpoint"));
+            return Err(AuthError::InvalidMetadata(
+                "JWKS URI does not match the expected endpoint",
+            ));
         }
         if !metadata
             .id_token_signing_alg_values_supported
             .iter()
             .any(|algorithm| algorithm == "RS256")
         {
-            return Err(AuthError::InvalidMetadata("RS256 is not listed as a supported signing algorithm"));
+            return Err(AuthError::InvalidMetadata(
+                "RS256 is not listed as a supported signing algorithm",
+            ));
         }
 
         let verifier = Arc::new(Self {
@@ -187,7 +191,10 @@ impl MojangTokenVerifier {
         let jwks: JwkSet = fetch_json(&self.client, JWKS_URL, MAX_JWKS_BYTES).await?;
         let keys = parse_jwks(jwks)?;
         let key_count = keys.len();
-        *self.keys.write().unwrap_or_else(|poisoned| poisoned.into_inner()) = keys;
+        *self
+            .keys
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = keys;
         tracing::info!(key_count, "refreshed Mojang GameServerToken signing keys");
         Ok(())
     }
@@ -256,7 +263,10 @@ impl MojangTokenVerifier {
             .decode(signature_segment)
             .map_err(|_| "invalid JWS signature encoding".to_owned())?;
 
-        let keys = self.keys.read().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let keys = self
+            .keys
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let key = keys
             .get(&kid)
             .ok_or_else(|| "GameServerToken references an unknown signing key".to_owned())?;
@@ -328,32 +338,33 @@ fn parse_jwks(jwks: JwkSet) -> Result<HashMap<String, RsaKey>, AuthError> {
     let mut keys = HashMap::new();
     for jwk in jwks.keys {
         if jwk.kty != "RSA"
-            || jwk.alg.as_deref().is_some_and(|algorithm| algorithm != "RS256")
+            || jwk
+                .alg
+                .as_deref()
+                .is_some_and(|algorithm| algorithm != "RS256")
             || jwk.use_.as_deref().is_some_and(|usage| usage != "sig")
         {
             continue;
         }
 
-        let kid = jwk.kid.filter(|kid| !kid.is_empty()).ok_or(AuthError::InvalidJwk(
-            "an RS256 key is missing its key ID",
-        ))?;
+        let kid = jwk
+            .kid
+            .filter(|kid| !kid.is_empty())
+            .ok_or(AuthError::InvalidJwk("an RS256 key is missing its key ID"))?;
         let modulus = URL_SAFE_NO_PAD.decode(
             jwk.n
                 .as_deref()
                 .ok_or(AuthError::InvalidJwk("an RS256 key is missing its modulus"))?,
         )?;
-        let exponent = URL_SAFE_NO_PAD.decode(
-            jwk.e
-                .as_deref()
-                .ok_or(AuthError::InvalidJwk("an RS256 key is missing its exponent"))?,
-        )?;
+        let exponent = URL_SAFE_NO_PAD.decode(jwk.e.as_deref().ok_or(AuthError::InvalidJwk(
+            "an RS256 key is missing its exponent",
+        ))?)?;
         if !(256..=1024).contains(&modulus.len()) || exponent.is_empty() || exponent.len() > 8 {
-            return Err(AuthError::InvalidJwk("RSA key components are outside the supported bounds"));
+            return Err(AuthError::InvalidJwk(
+                "RSA key components are outside the supported bounds",
+            ));
         }
-        if keys
-            .insert(kid, RsaKey { modulus, exponent })
-            .is_some()
-        {
+        if keys.insert(kid, RsaKey { modulus, exponent }).is_some() {
             return Err(AuthError::DuplicateKeyId);
         }
     }
@@ -460,7 +471,9 @@ mod tests {
         let public_key = VerifyingKey::from_spki_base64(x5u).unwrap();
         jwt.verify_signature(&public_key).unwrap();
 
-        let salt = STANDARD.decode(jwt.claims["salt"].as_str().unwrap()).unwrap();
+        let salt = STANDARD
+            .decode(jwt.claims["salt"].as_str().unwrap())
+            .unwrap();
         assert_eq!(salt.len(), 16);
     }
 
@@ -489,9 +502,7 @@ mod tests {
         let _ = segments.next().unwrap();
         let payload = segments.next().unwrap();
         let signature = segments.next().unwrap();
-        let header = URL_SAFE_NO_PAD.encode(
-            br#"{"alg":"RS256","kid":"unknown-key","typ":"JWT"}"#,
-        );
+        let header = URL_SAFE_NO_PAD.encode(br#"{"alg":"RS256","kid":"unknown-key","typ":"JWT"}"#);
         let token = format!("{header}.{payload}.{signature}");
         assert!(milkyway_network::TokenVerifier::verify(&verifier(), &token).is_err());
     }
@@ -556,12 +567,8 @@ mod tests {
     fn accepts_audience_arrays_containing_the_expected_audience() {
         let now = current_unix_time();
         let mut claims = valid_claims_at(now);
-        claims["aud"] = serde_json::json!([
-            "api://another-service",
-            MOJANG_AUDIENCE
-        ]);
+        claims["aud"] = serde_json::json!(["api://another-service", MOJANG_AUDIENCE]);
 
         assert!(validate_claims(&claims).is_ok());
     }
-
 }

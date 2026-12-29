@@ -7,8 +7,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::Mutex;
 
 use super::{
-    BlockStateId, BlockStorage, ChunkColumn, ChunkPos, SubChunk,
-    MAX_BLOCK_PALETTE_ENTRIES,
+    BlockStateId, BlockStorage, ChunkColumn, ChunkPos, SubChunk, MAX_BLOCK_PALETTE_ENTRIES,
 };
 
 pub const DEFAULT_MAX_CHUNK_FILE_BYTES: usize = 2 * 1024 * 1024;
@@ -80,11 +79,8 @@ impl WorldStorage {
         tokio::fs::create_dir_all(self.root.as_path()).await?;
         let destination = self.chunk_path(chunk.position());
         let sequence = TEMP_FILE_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-        let temporary = destination.with_extension(format!(
-            "mwch.{}.{}.tmp",
-            std::process::id(),
-            sequence
-        ));
+        let temporary =
+            destination.with_extension(format!("mwch.{}.{}.tmp", std::process::id(), sequence));
 
         let result = async {
             let mut file = tokio::fs::OpenOptions::new()
@@ -220,7 +216,9 @@ fn decode_chunk(bytes: &[u8], expected_position: ChunkPos) -> Result<ChunkColumn
 
     let position = ChunkPos::new(reader.read_i32()?, reader.read_i32()?);
     if position != expected_position {
-        return Err(StorageError::InvalidFormat("chunk position does not match its file name"));
+        return Err(StorageError::InvalidFormat(
+            "chunk position does not match its file name",
+        ));
     }
     let revision = reader.read_u64()?;
     let section_count = usize::from(reader.read_u8()?);
@@ -255,7 +253,9 @@ fn decode_chunk(bytes: &[u8], expected_position: ChunkPos) -> Result<ChunkColumn
         let blocks = BlockStorage::from_parts(palette, bits_per_block, words)?;
         let section = SubChunk { section_y, blocks };
         if sections.insert(section_y, section).is_some() {
-            return Err(StorageError::InvalidFormat("duplicate sub-chunk Y coordinate"));
+            return Err(StorageError::InvalidFormat(
+                "duplicate sub-chunk Y coordinate",
+            ));
         }
     }
 
@@ -282,7 +282,9 @@ impl BlockStorage {
             || bits_per_block != bits_for_palette(palette.len())
             || words.len() != packed_word_count(bits_per_block)
         {
-            return Err(StorageError::InvalidFormat("invalid paletted block storage"));
+            return Err(StorageError::InvalidFormat(
+                "invalid paletted block storage",
+            ));
         }
 
         let mut palette_lookup = std::collections::HashMap::with_capacity(palette.len());
@@ -297,7 +299,9 @@ impl BlockStorage {
         if remainder != 0 {
             let unused_mask = !((1u64 << remainder) - 1);
             if words.last().is_some_and(|word| word & unused_mask != 0) {
-                return Err(StorageError::InvalidFormat("non-zero block storage padding"));
+                return Err(StorageError::InvalidFormat(
+                    "non-zero block storage padding",
+                ));
             }
         }
 
@@ -305,7 +309,9 @@ impl BlockStorage {
         for index in 0..super::SUB_CHUNK_VOLUME {
             let palette_index = read_packed(&words, bits_per_block, index) as usize;
             let Some(state) = palette.get(palette_index) else {
-                return Err(StorageError::InvalidFormat("block palette index out of range"));
+                return Err(StorageError::InvalidFormat(
+                    "block palette index out of range",
+                ));
             };
             if *state != BlockStateId::AIR {
                 non_air_blocks += 1;
@@ -439,14 +445,15 @@ mod tests {
         storage.save_chunk(&chunk).await.unwrap();
         let loaded = storage.load_chunk(chunk.position()).await.unwrap().unwrap();
         assert_eq!(loaded, chunk);
-        assert_eq!(
-            loaded.get_block(15, -64, 0).unwrap(),
-            BlockStateId(42)
-        );
+        assert_eq!(loaded.get_block(15, -64, 0).unwrap(), BlockStateId(42));
 
         assert!(storage.delete_chunk(chunk.position()).await.unwrap());
         assert!(!storage.delete_chunk(chunk.position()).await.unwrap());
-        assert!(storage.load_chunk(chunk.position()).await.unwrap().is_none());
+        assert!(storage
+            .load_chunk(chunk.position())
+            .await
+            .unwrap()
+            .is_none());
         tokio::fs::remove_dir_all(root).await.unwrap();
     }
 
@@ -462,14 +469,11 @@ mod tests {
             .unwrap();
         assert!(source.save_chunk(&storage, position).await.unwrap());
 
-        let loaded_world = super::super::World::new(super::super::WorldSettings::default()).unwrap();
+        let loaded_world =
+            super::super::World::new(super::super::WorldSettings::default()).unwrap();
         let loaded = loaded_world.load_chunk(&storage, position).await.unwrap();
         assert_eq!(
-            loaded
-                .read()
-                .await
-                .get_block(15, -1, 1)
-                .unwrap(),
+            loaded.read().await.get_block(15, -1, 1).unwrap(),
             BlockStateId(77)
         );
         assert_eq!(loaded_world.chunk_count().await, 1);
@@ -478,10 +482,7 @@ mod tests {
             .load_chunk(&storage, ChunkPos::new(9, 9))
             .await
             .unwrap();
-        assert_eq!(
-            missing.read().await.position(),
-            ChunkPos::new(9, 9)
-        );
+        assert_eq!(missing.read().await.position(), ChunkPos::new(9, 9));
         assert_eq!(loaded_world.chunk_count().await, 2);
         tokio::fs::remove_dir_all(root).await.unwrap();
     }
@@ -502,12 +503,17 @@ mod tests {
             Err(StorageError::InvalidFormat("chunk checksum mismatch"))
         ));
 
-        tokio::fs::write(&storage.chunk_path(ChunkPos::new(2, 2)), encode_chunk(&chunk).unwrap())
-            .await
-            .unwrap();
+        tokio::fs::write(
+            &storage.chunk_path(ChunkPos::new(2, 2)),
+            encode_chunk(&chunk).unwrap(),
+        )
+        .await
+        .unwrap();
         assert!(matches!(
             storage.load_chunk(ChunkPos::new(2, 2)).await,
-            Err(StorageError::InvalidFormat("chunk position does not match its file name"))
+            Err(StorageError::InvalidFormat(
+                "chunk position does not match its file name"
+            ))
         ));
         tokio::fs::remove_dir_all(root).await.unwrap();
     }
@@ -537,7 +543,9 @@ mod tests {
     fn rejects_invalid_chunk_file_limits() {
         let root = test_directory();
         assert!(WorldStorage::with_max_chunk_bytes(&root, 26).is_err());
-        assert!(WorldStorage::with_max_chunk_bytes(&root, DEFAULT_MAX_CHUNK_FILE_BYTES + 1).is_err());
+        assert!(
+            WorldStorage::with_max_chunk_bytes(&root, DEFAULT_MAX_CHUNK_FILE_BYTES + 1).is_err()
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
 }

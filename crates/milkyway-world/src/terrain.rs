@@ -1,6 +1,4 @@
-use super::{
-    BlockStateId, ChunkColumn, ChunkPos, Dimension, WorldError, CHUNK_SIZE,
-};
+use super::{BlockStateId, ChunkColumn, ChunkPos, Dimension, WorldError, CHUNK_SIZE};
 
 pub const MAX_TERRAIN_LAYERS: usize = 64;
 
@@ -20,7 +18,10 @@ pub enum TerrainError {
     #[error("flat terrain layers overlap")]
     OverlappingLayers,
     #[error("terrain dimension {actual:?} does not match world dimension {expected:?}")]
-    DimensionMismatch { expected: Dimension, actual: Dimension },
+    DimensionMismatch {
+        expected: Dimension,
+        actual: Dimension,
+    },
     #[error(transparent)]
     World(#[from] WorldError),
 }
@@ -32,10 +33,7 @@ pub struct FlatGenerator {
 }
 
 impl FlatGenerator {
-    pub fn new(
-        dimension: Dimension,
-        mut layers: Vec<FlatLayer>,
-    ) -> Result<Self, TerrainError> {
+    pub fn new(dimension: Dimension, mut layers: Vec<FlatLayer>) -> Result<Self, TerrainError> {
         if layers.len() > MAX_TERRAIN_LAYERS {
             return Err(TerrainError::TooManyLayers);
         }

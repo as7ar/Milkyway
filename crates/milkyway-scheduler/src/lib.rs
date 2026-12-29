@@ -172,15 +172,9 @@ mod tests {
         assert_eq!(scheduler.pop_due(Tick(9)), None);
         assert_eq!(
             scheduler.drain_due(Tick(10), 8).unwrap(),
-            vec![
-                (TaskId(2), "first"),
-                (TaskId(3), "second"),
-            ]
+            vec![(TaskId(2), "first"), (TaskId(3), "second"),]
         );
-        assert_eq!(
-            scheduler.pop_due(Tick(20)),
-            Some((TaskId(1), "later"))
-        );
+        assert_eq!(scheduler.pop_due(Tick(20)), Some((TaskId(1), "later")));
     }
 
     #[test]

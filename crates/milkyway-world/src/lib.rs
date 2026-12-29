@@ -142,11 +142,7 @@ pub enum WorldError {
     #[error("chunk {0:?} is already loaded")]
     ChunkAlreadyLoaded(ChunkPos),
     #[error("Y coordinate {y} is outside dimension range [{min_y}, {max_y})")]
-    PositionOutsideDimension {
-        y: i32,
-        min_y: i32,
-        max_y: i32,
-    },
+    PositionOutsideDimension { y: i32, min_y: i32, max_y: i32 },
     #[error("local chunk coordinates must be between 0 and 15")]
     InvalidLocalCoordinates,
     #[error("sub-chunk Y coordinate {0} cannot be represented")]
@@ -209,17 +205,12 @@ impl BlockStorage {
         Ok(self.palette[palette_index])
     }
 
-    pub fn set_block(
-        &mut self,
-        index: usize,
-        state: BlockStateId,
-    ) -> Result<bool, WorldError> {
+    pub fn set_block(&mut self, index: usize, state: BlockStateId) -> Result<bool, WorldError> {
         if index >= SUB_CHUNK_VOLUME {
             return Err(WorldError::BlockIndexOutOfRange(index));
         }
 
-        let previous_palette_index =
-            read_packed(&self.words, self.bits_per_block, index) as usize;
+        let previous_palette_index = read_packed(&self.words, self.bits_per_block, index) as usize;
         let previous = self.palette[previous_palette_index];
         if previous == state {
             return Ok(false);
@@ -300,8 +291,8 @@ fn write_packed(words: &mut [u64], bits_per_block: u8, index: usize, value: u64)
     let bit_offset = bit_index % 64;
     let first_bits = bits.min(64 - bit_offset);
     let first_mask = (1u64 << first_bits) - 1;
-    words[word_index] = (words[word_index] & !(first_mask << bit_offset))
-        | ((value & first_mask) << bit_offset);
+    words[word_index] =
+        (words[word_index] & !(first_mask << bit_offset)) | ((value & first_mask) << bit_offset);
 
     if first_bits < bits {
         let remaining_bits = bits - first_bits;
@@ -447,7 +438,8 @@ impl SubChunk {
         local_y: u8,
         local_z: u8,
     ) -> Result<BlockStateId, WorldError> {
-        self.blocks.get_block(Self::index(local_x, local_y, local_z)?)
+        self.blocks
+            .get_block(Self::index(local_x, local_y, local_z)?)
     }
 
     pub fn set_block(
@@ -533,7 +525,9 @@ impl ChunkColumn {
             return Err(ChunkSerializationError::InvalidSubChunkRange);
         }
         if i32::try_from(biome_runtime_id).is_err() {
-            return Err(ChunkSerializationError::RuntimeIdOutOfRange(biome_runtime_id));
+            return Err(ChunkSerializationError::RuntimeIdOutOfRange(
+                biome_runtime_id,
+            ));
         }
         for section_y in self.sections.keys() {
             if *section_y < min_section_y || *section_y >= max_section_y_exclusive {
@@ -852,9 +846,7 @@ mod tests {
     fn encodes_empty_chunk_biomes_and_empty_payload_sections() {
         let chunk = ChunkColumn::new(ChunkPos::new(0, 0));
         let encoded = chunk
-            .encode_network_payload(-4, 20, 0, |state| {
-                (state == BlockStateId::AIR).then_some(0)
-            })
+            .encode_network_payload(-4, 20, 0, |state| (state == BlockStateId::AIR).then_some(0))
             .unwrap();
         assert_eq!(encoded.sub_chunk_count, 0);
         assert_eq!(encoded.data, {
@@ -877,7 +869,10 @@ mod tests {
             })
             .unwrap();
         assert_eq!(encoded.sub_chunk_count, 5);
-        assert_eq!(&encoded.data[..12], &[9, 0, 0xFC, 9, 0, 0xFD, 9, 0, 0xFE, 9, 0, 0xFF]);
+        assert_eq!(
+            &encoded.data[..12],
+            &[9, 0, 0xFC, 9, 0, 0xFD, 9, 0, 0xFE, 9, 0, 0xFF]
+        );
         assert_eq!(&encoded.data[12..16], &[9, 1, 0, 3]);
         assert!(encoded.data[..encoded.data.len() - 2].ends_with(&vec![0xFF; 23]));
         assert_eq!(&encoded.data[encoded.data.len() - 2..], &[0, 0]);
@@ -917,10 +912,10 @@ mod tests {
         let mut sub_chunk = SubChunk::new(0);
         sub_chunk.set_block(0, 0, 0, BlockStateId(1234)).unwrap();
         assert_eq!(
-            sub_chunk.encode_network(|state| {
-                (state == BlockStateId::AIR).then_some(0)
-            }),
-            Err(ChunkSerializationError::MissingRuntimeId(BlockStateId(1234)))
+            sub_chunk.encode_network(|state| { (state == BlockStateId::AIR).then_some(0) }),
+            Err(ChunkSerializationError::MissingRuntimeId(BlockStateId(
+                1234
+            )))
         );
     }
 
@@ -969,9 +964,7 @@ mod tests {
     #[test]
     fn maps_negative_y_coordinates_to_the_correct_sub_chunk() {
         let mut chunk = ChunkColumn::new(ChunkPos::new(0, 0));
-        assert!(chunk
-            .set_block(1, -1, 2, BlockStateId(42))
-            .unwrap());
+        assert!(chunk.set_block(1, -1, 2, BlockStateId(42)).unwrap());
         assert_eq!(chunk.sections().next().unwrap().section_y(), -1);
         assert_eq!(chunk.get_block(1, -1, 2).unwrap(), BlockStateId(42));
         assert_eq!(chunk.get_block(1, 0, 2).unwrap(), BlockStateId::AIR);
@@ -1010,7 +1003,10 @@ mod tests {
         for (index, position) in positions.into_iter().enumerate() {
             let world = world.clone();
             tasks.push(tokio::spawn(async move {
-                world.set_block(position, BlockStateId(index as u32 + 1)).await.unwrap();
+                world
+                    .set_block(position, BlockStateId(index as u32 + 1))
+                    .await
+                    .unwrap();
             }));
         }
         for task in tasks {
@@ -1092,8 +1088,12 @@ mod tests {
         )
         .unwrap();
         assert!(matches!(
-            world.generate_chunk(&wrong_dimension, ChunkPos::new(3, 3)).await,
-            Err(WorldGenerationError::Terrain(TerrainError::DimensionMismatch { .. }))
+            world
+                .generate_chunk(&wrong_dimension, ChunkPos::new(3, 3))
+                .await,
+            Err(WorldGenerationError::Terrain(
+                TerrainError::DimensionMismatch { .. }
+            ))
         ));
     }
 

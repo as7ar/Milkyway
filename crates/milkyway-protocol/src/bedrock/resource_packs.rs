@@ -1,7 +1,7 @@
 use super::binary::{CodecError, Reader, Result, Writer};
 use super::packet::{
-    BedrockPacketCodec, RESOURCE_PACK_CLIENT_RESPONSE_PACKET_ID, RESOURCE_PACK_STACK_PACKET_ID,
-    RESOURCE_PACKS_INFO_PACKET_ID,
+    BedrockPacketCodec, RESOURCE_PACKS_INFO_PACKET_ID, RESOURCE_PACK_CLIENT_RESPONSE_PACKET_ID,
+    RESOURCE_PACK_STACK_PACKET_ID,
 };
 use super::version::ProtocolVersion;
 
@@ -203,7 +203,9 @@ impl BedrockPacketCodec for ResourcePackStackPacket {
             });
         }
         if self.editor_pack_types & !0x03 != 0 {
-            return Err(CodecError::InvalidPacketFields("editor_pack_types contains reserved bits"));
+            return Err(CodecError::InvalidPacketFields(
+                "editor_pack_types contains reserved bits",
+            ));
         }
 
         writer.write_bool(self.texture_pack_required)?;
@@ -235,8 +237,8 @@ impl BedrockPacketCodec for ResourcePackStackPacket {
             texture_packs.push(ResourcePackStackEntry::decode(reader)?);
         }
         let base_game_version = reader.read_string()?;
-        let experiment_count = usize::try_from(reader.read_u32_le()?)
-            .map_err(|_| CodecError::LengthOverflow)?;
+        let experiment_count =
+            usize::try_from(reader.read_u32_le()?).map_err(|_| CodecError::LengthOverflow)?;
         if experiment_count > MAX_PACK_IDS {
             return Err(CodecError::LengthLimitExceeded {
                 length: experiment_count,
@@ -345,8 +347,14 @@ impl BedrockPacketCodec for ResourcePackClientResponsePacket {
                 ResourcePackClientResponse::Downloading { pack_ids }
             }
             (2, "downloadingfinished") => ResourcePackClientResponse::DownloadingFinished,
-            (3, "resourcepackstackfinished") => ResourcePackClientResponse::ResourcePackStackFinished,
-            _ => return Err(CodecError::InvalidPacketFields("unknown or mismatched resource pack response")),
+            (3, "resourcepackstackfinished") => {
+                ResourcePackClientResponse::ResourcePackStackFinished
+            }
+            _ => {
+                return Err(CodecError::InvalidPacketFields(
+                    "unknown or mismatched resource pack response",
+                ))
+            }
         };
         ensure_consumed(reader)?;
         Ok(Self { response })
@@ -355,7 +363,10 @@ impl BedrockPacketCodec for ResourcePackClientResponsePacket {
 
 fn validate_count(count: usize, limit: usize) -> Result<()> {
     if count > limit {
-        return Err(CodecError::LengthLimitExceeded { length: count, limit });
+        return Err(CodecError::LengthLimitExceeded {
+            length: count,
+            limit,
+        });
     }
     Ok(())
 }
@@ -363,7 +374,10 @@ fn validate_count(count: usize, limit: usize) -> Result<()> {
 fn read_count(reader: &mut Reader<'_>, limit: usize) -> Result<usize> {
     let count = usize::try_from(reader.read_var_u32()?).map_err(|_| CodecError::LengthOverflow)?;
     if count > limit {
-        return Err(CodecError::LengthLimitExceeded { length: count, limit });
+        return Err(CodecError::LengthLimitExceeded {
+            length: count,
+            limit,
+        });
     }
     Ok(count)
 }
@@ -444,13 +458,20 @@ mod tests {
 
         for version in [ProtocolVersion::V1_26_60, ProtocolVersion::V1_26_70] {
             let packet = ResourcePackStackPacket {
-                editor_pack_types: if version == ProtocolVersion::V1_26_60 { 0 } else { 2 },
+                editor_pack_types: if version == ProtocolVersion::V1_26_60 {
+                    0
+                } else {
+                    2
+                },
                 ..packet.clone()
             };
             let mut writer = Writer::default();
             packet.encode_payload(version, &mut writer).unwrap();
             let mut reader = Reader::new(writer.as_slice());
-            assert_eq!(ResourcePackStackPacket::decode_payload(version, &mut reader).unwrap(), packet);
+            assert_eq!(
+                ResourcePackStackPacket::decode_payload(version, &mut reader).unwrap(),
+                packet
+            );
         }
     }
 
@@ -467,7 +488,9 @@ mod tests {
         for response in responses {
             let packet = ResourcePackClientResponsePacket { response };
             let mut writer = Writer::default();
-            packet.encode_payload(ProtocolVersion::V1_26_70, &mut writer).unwrap();
+            packet
+                .encode_payload(ProtocolVersion::V1_26_70, &mut writer)
+                .unwrap();
             let mut reader = Reader::new(writer.as_slice());
             assert_eq!(
                 ResourcePackClientResponsePacket::decode_payload(
@@ -498,9 +521,18 @@ mod tests {
         packet
             .encode_payload(ProtocolVersion::V1_26_70, &mut writer)
             .unwrap();
-        assert_eq!(writer.as_slice(), &[2, 19, b'd', b'o', b'w', b'n', b'l', b'o', b'a', b'd', b'i', b'n', b'g', b'f', b'i', b'n', b'i', b's', b'h', b'e', b'd']);
+        assert_eq!(
+            writer.as_slice(),
+            &[
+                2, 19, b'd', b'o', b'w', b'n', b'l', b'o', b'a', b'd', b'i', b'n', b'g', b'f',
+                b'i', b'n', b'i', b's', b'h', b'e', b'd'
+            ]
+        );
 
-        let mut reader = Reader::new(&[1, 19, b'd', b'o', b'w', b'n', b'l', b'o', b'a', b'd', b'i', b'n', b'g', b'f', b'i', b'n', b'i', b's', b'h', b'e', b'd']);
+        let mut reader = Reader::new(&[
+            1, 19, b'd', b'o', b'w', b'n', b'l', b'o', b'a', b'd', b'i', b'n', b'g', b'f', b'i',
+            b'n', b'i', b's', b'h', b'e', b'd',
+        ]);
         assert!(ResourcePackClientResponsePacket::decode_payload(
             ProtocolVersion::V1_26_70,
             &mut reader
@@ -517,7 +549,9 @@ mod tests {
         writer.write_bool(false).unwrap();
         writer.write_uuid(&[0; 16]).unwrap();
         writer.write_string("").unwrap();
-        writer.write_var_u32((MAX_RESOURCE_PACKS as u32) + 1).unwrap();
+        writer
+            .write_var_u32((MAX_RESOURCE_PACKS as u32) + 1)
+            .unwrap();
         let mut reader = Reader::new(writer.as_slice());
         assert!(matches!(
             ResourcePacksInfoPacket::decode_payload(ProtocolVersion::V1_26_70, &mut reader),
