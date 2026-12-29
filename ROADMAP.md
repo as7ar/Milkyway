@@ -60,7 +60,7 @@ Implementation order:
 1. [x] Research and document the target Bedrock versions' NetherNet signaling and transport requirements.
 2. [x] Define the initial transport configuration, error, listener, and connection adapter types.
 3. [x] Add a bounded established-connection queue and hard connection cap; reject excess sessions instead of allowing unbounded queue growth, with capacity recovery covered by integration tests.
-4. [x] Advertise MilkyWay's actual latest supported Bedrock protocol and world metadata through the NetherNet `/v1/join` endpoint instead of the transport library's placeholder defaults.
+12. [x] Advertise MilkyWay's actual latest supported Bedrock protocol and world metadata through the NetherNet `/v1/join` endpoint instead of the transport library's placeholder defaults.
 4. [x] Require verified client identity by default; permit unauthenticated connections only through an explicit local-testing option.
 5. [x] Compare MCBRS-NetherNet with the Sans-I/O bedrock-crustaceans/nethernet stack; retain MCBRS provisionally because of recorded retail-client compatibility evidence, and repeat the evaluation before stabilizing the transport API.
 6. [x] Verify local WebRTC ICE connectivity and DTLS/SCTP through a MilkyWay-owned integration test.

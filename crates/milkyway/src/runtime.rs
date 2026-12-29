@@ -2090,8 +2090,7 @@ mod tests {
             .unwrap();
     }
 
-    #[tokio::test]
-    async fn completes_authenticated_login_and_empty_resource_pack_negotiation() {
+    async fn authenticated_login_and_world_entry(version: ProtocolVersion) {
         let directory = tempdir().unwrap();
         let auth_key = SigningKey::generate();
         let client_key = SigningKey::generate();
@@ -2108,9 +2107,10 @@ mod tests {
             client_key.clone(),
         );
 
-        let mut config = ServerConfig::new(network_config(
-            directory.path().join("server_identity_key.pem"),
-        ));
+        let mut network = network_config(directory.path().join("server_identity_key.pem"));
+        network.server_info.protocol = version.number();
+        network.server_info.version = version.game_version().to_owned();
+        let mut config = ServerConfig::new(network);
         config.compression_threshold = 1;
         config.network.transport.client_auth = ClientAuth::Required(Arc::new(
             JwkSetVerifier::new().with_key(None, auth_key.verifying_key()),
@@ -2121,7 +2121,6 @@ mod tests {
         let task = tokio::spawn(runtime.run(shutdown_rx));
         let client = connect_authenticated(addr, "milkyway-authenticated-login", credentials).await;
 
-        let version = ProtocolVersion::V1_26_60;
         let request = encode_packet(
             &RequestNetworkSettingsPacket {
                 client_network_version: version.number() as i32,
@@ -2397,6 +2396,17 @@ mod tests {
             .unwrap()
             .unwrap();
     }
+
+    #[tokio::test]
+    async fn completes_authenticated_login_for_protocol_2225() {
+        authenticated_login_and_world_entry(ProtocolVersion::V1_26_60).await;
+    }
+
+    #[tokio::test]
+    async fn completes_authenticated_login_for_protocol_2259() {
+        authenticated_login_and_world_entry(ProtocolVersion::V1_26_70).await;
+    }
+
 
     #[test]
     fn chunk_stream_sends_only_chunks_entering_the_visible_window() {
