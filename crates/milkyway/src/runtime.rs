@@ -893,6 +893,13 @@ async fn run_login_exchange(
     };
     send_packet(connection, &start_game, version, Some(&compression)).await?;
 
+    // Empty vanilla registries establish the baseline world bootstrap for
+    // clients that require registry packets immediately after StartGame.
+    send_raw_packet(connection, 162, vec![0], &compression).await?;
+    send_raw_packet(connection, 145, vec![0, 0], &compression).await?;
+    send_raw_packet(connection, 122, vec![10, 0, 0, 0], &compression).await?;
+    send_raw_packet(connection, 119, vec![10, 0, 0], &compression).await?;
+
     let initial_chunks = config.game_world.chunk_packets_around(position, PLAYER_CHUNK_VIEW_RADIUS).await?;
     let mut chunk_stream = ChunkStreamState::new(position);
     send_chunk_publisher_update(connection, position, version, &compression).await?;
@@ -1428,6 +1435,17 @@ async fn send_packet<P: BedrockPacketCodec>(
         None => batch,
     };
     connection.send(&frame).await?;
+    Ok(())
+}
+
+async fn send_raw_packet(
+    connection: &NetworkConnection,
+    id: u16,
+    payload: Vec<u8>,
+    compression: &BatchCompression,
+) -> Result<()> {
+    let batch = BedrockBatch::from_packets(vec![BedrockPacket::new(id, payload)?]).encode()?;
+    connection.send(&compression.encode(&batch)?).await?;
     Ok(())
 }
 
@@ -2019,6 +2037,17 @@ mod tests {
         let start_game_batch =
             BedrockBatch::decode(&compression.decode(&start_game_message.payload).unwrap()).unwrap();
         assert_eq!(start_game_batch.packets()[0].id, StartGamePacket::ID as u16);
+
+        for expected_id in [162, 145, 122, 119] {
+            let registry_message = timeout(Duration::from_secs(5), client.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            let registry_batch =
+                BedrockBatch::decode(&compression.decode(&registry_message.payload).unwrap())
+                    .unwrap();
+            assert_eq!(registry_batch.packets()[0].id, expected_id);
+        }
 
         let publisher_message = timeout(Duration::from_secs(5), client.recv())
             .await
