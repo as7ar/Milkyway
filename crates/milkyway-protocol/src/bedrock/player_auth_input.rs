@@ -2,7 +2,7 @@ use super::binary::{CodecError, Reader, Result, Writer};
 use super::packet::BedrockPacketCodec;
 use super::version::ProtocolVersion;
 
-pub const MAX_PLAYER_AUTH_INPUT_FLAGS: usize = 128;
+pub const MAX_PLAYER_AUTH_INPUT_FLAGS: usize = 66;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PlayerAuthVec2 {
@@ -173,7 +173,7 @@ impl PlayerAuthInputPacket {
             return Err(CodecError::InvalidPacketFields("PlayerAuthInput head rotation is non-finite"));
         }
         let valid_input_mode = match version {
-            ProtocolVersion::V1_26_60 => matches!(self.input_mode, 0 | 1 | 2 | 3),
+            ProtocolVersion::V1_26_60 => matches!(self.input_mode, 0 | 1 | 2 | 3 | 4),
             ProtocolVersion::V1_26_70 => matches!(self.input_mode, 0 | 1 | 2 | 3 | 5),
             _ => false,
         };
@@ -402,8 +402,12 @@ mod tests {
     #[test]
     fn validates_input_enums_against_the_selected_protocol_version() {
         let mut value = packet();
-        value.input_mode = 5;
+        value.input_mode = 4;
         let mut writer = Writer::default();
+        value.encode_payload(ProtocolVersion::V1_26_60, &mut writer).unwrap();
+        assert!(value.encode_payload(ProtocolVersion::V1_26_70, &mut writer).is_err());
+
+        value.input_mode = 5;
         assert!(value.encode_payload(ProtocolVersion::V1_26_60, &mut writer).is_err());
         value.encode_payload(ProtocolVersion::V1_26_70, &mut writer).unwrap();
 
