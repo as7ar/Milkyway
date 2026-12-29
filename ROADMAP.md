@@ -37,15 +37,15 @@ The initial in-house NetherNet framing prototype has been removed from the proto
 
 ### M0 — Project foundation
 
-**Status: In progress / foundational skeleton exists**
+**Status: Complete**
 
 - [x] Establish Rust workspace and crate boundaries.
 - [x] Establish Kotlin API Gradle module.
 - [x] Establish Rust C ABI and FFM auto-binding pipeline.
 - [x] Add initial server lifecycle API.
-- [ ] Define shared error and result conventions across engine, FFI, and Kotlin.
-- [ ] Define configuration loading and validation.
-- [ ] Add CI checks for formatting, linting, Rust tests, and Gradle build.
+- [x] Define shared error and result conventions across engine, FFI, and Kotlin; document the stable C ABI status codes.
+- [x] Define typed server configuration defaults and validate runtime timeouts, connection limits, and authentication mode before accepting traffic.
+- [x] Add CI checks for formatting, linting, Rust tests, and Gradle build.
 
 **Acceptance criteria**
 - A clean checkout builds with the documented toolchain.
@@ -124,7 +124,7 @@ Compression framing is disabled before negotiation. After `NetworkSettings`, eac
 
 ### M4 — Authentication and Bedrock login
 
-**Priority: Active**
+**Priority: Blocked on retail-client validation and player-session integration**
 
 - [ ] Implement the target version's login state machine using the completed packet codecs.
 - [x] Verify the NetherNet GameServerToken against the official Mojang JWKS using RS256, strict issuer/audience/expiry checks, bounded HTTP responses, and periodic key refresh.
