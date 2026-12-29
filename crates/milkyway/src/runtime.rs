@@ -14,7 +14,7 @@ use milkyway_protocol::bedrock::{
     PacketCompressionAlgorithm, PlayStatus, PlayStatusPacket, ProtocolVersion, Reader,
     RequestNetworkSettingsPacket, ResourcePackClientResponse, ResourcePackClientResponsePacket,
     ResourcePackStackPacket, ResourcePacksInfoPacket, SctpRecoveryProfile,
-    ServerToClientHandshakePacket, StartGamePacket, LevelSettings, SpawnPosition, LevelChunkPacket, Writer,
+    ServerToClientHandshakePacket, StartGamePacket, LevelSettings, SpawnPosition, Writer,
 };
 use milkyway_world::{BlockPos, Dimension, WorldSettings};
 use crate::{GameWorld, GameWorldError, PlayerSession, PlayerSessionRegistry, SessionError};
