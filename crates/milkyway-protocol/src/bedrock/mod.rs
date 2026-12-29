@@ -8,6 +8,7 @@ mod network_chunk_publisher_update;
 mod packets;
 mod player_auth_input;
 mod resource_packs;
+mod registries;
 mod start_game;
 mod version;
 
@@ -35,6 +36,7 @@ pub use packets::{
     SctpRecoveryProfile, ServerToClientHandshakePacket, MAX_HANDSHAKE_TOKEN_SIZE,
     MAX_LOGIN_TOKENS_SIZE,
 };
+pub use registries::initial_registry_packets;
 pub use resource_packs::{
     ExperimentToggle, PackIdVersion, ResourcePackClientResponse, ResourcePackClientResponsePacket,
     ResourcePackInfo, ResourcePackStackEntry, ResourcePackStackPacket, ResourcePacksInfoPacket,

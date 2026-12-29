@@ -17,7 +17,7 @@ use milkyway_protocol::bedrock::{
     ResourcePackStackPacket, ResourcePacksInfoPacket, SctpRecoveryProfile,
     ServerToClientHandshakePacket, StartGamePacket, LevelSettings, SpawnPosition, Writer,
     PlayerAuthInputPacket, CorrectPlayerMovePredictionPacket, PlayerMovementSettings,
-    LevelChunkPacket, NetworkChunkPublisherUpdatePacket,
+    LevelChunkPacket, NetworkChunkPublisherUpdatePacket, initial_registry_packets,
 };
 use milkyway_world::{BlockPos, Dimension, WorldSettings};
 use crate::{GameWorld, GameWorldError, PlayerSession, PlayerSessionRegistry, SessionError};
@@ -55,6 +55,8 @@ pub enum ServerError {
     SessionTimeout,
     #[error("packet ID {0} cannot be represented in the Bedrock batch header")]
     PacketIdOutOfRange(u32),
+    #[error("no Bedrock registry data is available for protocol {0}")]
+    MissingRegistryData(u32),
 }
 
 #[derive(Debug, Clone)]
@@ -893,12 +895,11 @@ async fn run_login_exchange(
     };
     send_packet(connection, &start_game, version, Some(&compression)).await?;
 
-    // Empty vanilla registries establish the baseline world bootstrap for
-    // clients that require registry packets immediately after StartGame.
-    send_raw_packet(connection, 162, vec![0], &compression).await?;
-    send_raw_packet(connection, 145, vec![0, 0], &compression).await?;
-    send_raw_packet(connection, 122, vec![10, 0, 0, 0], &compression).await?;
-    send_raw_packet(connection, 119, vec![10, 0, 0], &compression).await?;
+    let registry_packets = initial_registry_packets(version)
+        .ok_or(ServerError::MissingRegistryData(version.number()))?;
+    for &(packet_id, payload) in registry_packets {
+        send_raw_packet(connection, packet_id, payload.to_vec(), &compression).await?;
+    }
 
     let initial_chunks = config.game_world.chunk_packets_around(position, PLAYER_CHUNK_VIEW_RADIUS).await?;
     let mut chunk_stream = ChunkStreamState::new(position);
