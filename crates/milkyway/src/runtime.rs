@@ -341,7 +341,7 @@ async fn run_login_exchange(
         return Ok(());
     }
 
-    let mut reader = Reader::new(&login_packet.payload);
+    let mut reader = Reader::new(&batch.packets()[0].payload);
     let request = match RequestNetworkSettingsPacket::decode_payload(
         ProtocolVersion::V1_26_60,
         &mut reader,
@@ -480,7 +480,7 @@ async fn run_login_exchange(
         }
     };
 
-    let mut reader = Reader::new(&batch.packets()[0].payload);
+    let mut reader = Reader::new(&login_packet.payload);
     let login = match LoginPacket::decode_payload(version, &mut reader) {
         Ok(login) => login,
         Err(CodecError::VersionFieldMismatch {
