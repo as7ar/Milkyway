@@ -1861,20 +1861,45 @@ mod tests {
 
     #[test]
     fn authenticates_client_data_jwt_without_expiration() {
-        let (mut login, identity, verifier) = authenticated_login_fixture();
+        let auth_key = SigningKey::generate();
         let client_key = SigningKey::generate();
-        let client_claims = serde_json::json!({
-            "ClientRandomId": 42,
-            "ServerAddress": "127.0.0.1:19132"
+        let claims = serde_json::json!({
+            "xid": "2535400000000042",
+            "xname": "MilkyWayTest",
+            "cpk": client_key.verifying_key().to_jwk(),
+            "iss": MOJANG_ISSUER,
+            "aud": MOJANG_AUDIENCE,
+            "exp": unix_now() + 3600,
         });
-        login.tokens.client = sign_jwt(
+        let game_server_token = sign_jwt(&auth_key, &claims);
+        let client_token = sign_jwt(
             &client_key,
-            &client_claims,
+            &serde_json::json!({
+                "ClientRandomId": 42,
+                "ServerAddress": "127.0.0.1:19132"
+            }),
         );
-        let identity = ClientIdentity {
-            public_key: client_key.verifying_key(),
-            ..identity
+        let identity_envelope = serde_json::json!({
+            "AuthenticationType": 0,
+            "Token": game_server_token,
+            "Certificate": serde_json::json!({ "chain": [] }).to_string(),
+        });
+        let login = LoginPacket {
+            client_network_version: 2225,
+            tokens: milkyway_protocol::bedrock::LoginTokens {
+                identity: identity_envelope.to_string(),
+                client: client_token,
+            },
         };
+        let identity = ClientIdentity {
+            domain: MOJANG_ISSUER.to_owned(),
+            claims,
+            public_key: client_key.verifying_key(),
+        };
+        let verifier = JwkSetVerifier::new()
+            .with_key(None, auth_key.verifying_key())
+            .with_issuer(MOJANG_ISSUER)
+            .with_audience(MOJANG_AUDIENCE);
 
         assert!(authenticate_login(&login, Some(&identity), Some(&verifier)).is_ok());
     }
