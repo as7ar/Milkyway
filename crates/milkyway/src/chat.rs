@@ -3,15 +3,22 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use tokio::sync::mpsc;
 
-const OUTBOX_CAPACITY: usize = 64;
+const OUTBOX_CAPACITY: usize = 256;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outbound {
+    Message(String),
+    Kick(String),
+    Block { position: [i32; 3], hash: u32 },
+}
 
 #[derive(Debug, Clone, Default)]
 pub struct ChatHub {
-    outboxes: Arc<Mutex<HashMap<String, mpsc::Sender<String>>>>,
+    outboxes: Arc<Mutex<HashMap<String, mpsc::Sender<Outbound>>>>,
 }
 
 impl ChatHub {
-    pub fn join(&self, xuid: &str) -> mpsc::Receiver<String> {
+    pub fn join(&self, xuid: &str) -> mpsc::Receiver<Outbound> {
         let (sender, receiver) = mpsc::channel(OUTBOX_CAPACITY);
         self.outboxes
             .lock()
@@ -27,16 +34,13 @@ impl ChatHub {
             .remove(xuid);
     }
 
-    pub fn deliver(&self, target: Option<&str>, message: &str) {
-        if message.is_empty() {
-            return;
-        }
+    pub fn deliver(&self, target: Option<&str>, outbound: Outbound) {
         let outboxes = self.outboxes.lock().unwrap_or_else(PoisonError::into_inner);
         for (xuid, sender) in outboxes.iter() {
             if target.is_some_and(|target| target != xuid) {
                 continue;
             }
-            let _ = sender.try_send(message.to_owned());
+            let _ = sender.try_send(outbound.clone());
         }
     }
 }
@@ -51,11 +55,11 @@ mod tests {
         let mut first = hub.join("1");
         let mut second = hub.join("2");
 
-        hub.deliver(Some("2"), "private");
-        hub.deliver(None, "public");
+        hub.deliver(Some("2"), Outbound::Message("private".to_owned()));
+        hub.deliver(None, Outbound::Message("public".to_owned()));
 
-        assert_eq!(first.try_recv().as_deref(), Ok("public"));
-        assert_eq!(second.try_recv().as_deref(), Ok("private"));
-        assert_eq!(second.try_recv().as_deref(), Ok("public"));
+        assert_eq!(first.try_recv(), Ok(Outbound::Message("public".to_owned())));
+        assert_eq!(second.try_recv(), Ok(Outbound::Message("private".to_owned())));
+        assert_eq!(second.try_recv(), Ok(Outbound::Message("public".to_owned())));
     }
 }

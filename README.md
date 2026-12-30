@@ -92,7 +92,7 @@ class WelcomePlugin : MilkyWayPlugin {
 }
 ```
 
-Available now: join, quit and chat events, player list, direct and broadcast messages. Commands, world and entity APIs are not implemented yet.
+Available now: join, quit and chat events, player list, messages, kick, slash commands and block placement (`air`, `stone`, `dirt`, `grass_block`, `cobblestone`, `oak_planks`, `glass`). Commands must be registered in `onEnable`. Entity APIs are not implemented yet.
 
 ## Protocol conformance
 

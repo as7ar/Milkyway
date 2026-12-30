@@ -186,7 +186,7 @@ Implement the public API in modules/milkyway-api and the runtime/loader in a sep
 - [ ] Define plugin metadata and lifecycle.
 - [x] Implement plugin discovery, loading, enabling, disabling, and failure isolation.
 - [x] Define event API and listener registration.
-- [ ] Define command API and command registration.
+- [x] Define command API and command registration.
 - [ ] Expose player, world, entity, inventory, and server APIs.
 - [ ] Implement scheduler and task cancellation API.
 - [ ] Implement configuration and permission APIs.

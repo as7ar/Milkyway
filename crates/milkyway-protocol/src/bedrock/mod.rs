@@ -2,6 +2,7 @@ mod batch;
 mod client_cache_blob_status;
 mod binary;
 mod chunks;
+mod commands;
 mod compression;
 mod correct_player_move_prediction;
 mod packet;
@@ -22,6 +23,10 @@ pub use binary::{
     DEFAULT_MAX_STRING_SIZE,
 };
 pub use chunks::{LevelChunkPacket, MAX_LEVEL_CHUNK_DATA_SIZE, MAX_LEVEL_CHUNK_SUB_CHUNKS};
+pub use commands::{
+    encode_available_commands, encode_update_block, AVAILABLE_COMMANDS_PACKET_ID,
+    COMMAND_REQUEST_PACKET_ID, UPDATE_BLOCK_PACKET_ID,
+};
 pub use compression::{BatchCompression, CompressionError, CompressionMode};
 pub use packet::{
     BedrockPacketCodec, PacketDescriptor, PacketDirection, PacketRegistry,

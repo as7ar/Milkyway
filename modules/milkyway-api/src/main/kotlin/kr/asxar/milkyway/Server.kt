@@ -7,6 +7,12 @@ interface Player {
     val name: String
 
     fun sendMessage(message: String)
+
+    fun kick(reason: String)
+}
+
+fun interface CommandHandler {
+    fun execute(player: Player, args: List<String>)
 }
 
 sealed class Event
@@ -23,6 +29,10 @@ interface Server {
     val players: Collection<Player>
 
     fun broadcast(message: String)
+
+    fun setBlock(x: Int, y: Int, z: Int, block: String)
+
+    fun registerCommand(name: String, description: String, handler: CommandHandler)
 
     fun <E : Event> subscribe(type: Class<E>, listener: Consumer<E>)
 }

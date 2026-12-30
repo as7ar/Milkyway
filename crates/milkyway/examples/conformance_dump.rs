@@ -43,6 +43,16 @@ async fn main() {
         });
         emit(version, &StartGamePacket::default());
         emit(version, &TextPacket::raw("server"));
+        print_line(
+            version,
+            u32::from(AVAILABLE_COMMANDS_PACKET_ID),
+            &encode_available_commands(version, &[("place".to_owned(), "desc".to_owned())]).unwrap(),
+        );
+        print_line(
+            version,
+            u32::from(UPDATE_BLOCK_PACKET_ID),
+            &encode_update_block([-1, 64, 2], 3_690_217_760).unwrap(),
+        );
         emit(version, &TextPacket {
             text_type: TEXT_TYPE_CHAT,
             source_name: "ASTAR".to_owned(),

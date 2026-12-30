@@ -5,6 +5,7 @@ import java.net.URLClassLoader
 import java.util.ServiceLoader
 import java.util.concurrent.ConcurrentHashMap
 import java.util.function.Consumer
+import kr.asxar.milkyway.CommandHandler
 import kr.asxar.milkyway.Event
 import kr.asxar.milkyway.MilkyWayPlugin
 import kr.asxar.milkyway.Player
@@ -18,8 +19,14 @@ object PluginHost : Server {
 
     private class NativePlayer(override val xuid: String, override val name: String) : Player {
         override fun sendMessage(message: String) = send(xuid, message)
+
+        override fun kick(reason: String) = kickPlayer(xuid, reason)
     }
 
+    private class RegisteredCommand(val description: String, val handler: CommandHandler)
+
+    private val registry = ConcurrentHashMap<String, RegisteredCommand>()
+    private val commandName = Regex("[a-z0-9_-]+")
     private val online = ConcurrentHashMap<String, Player>()
     private val listeners = mutableListOf<Listener>()
     private val plugins = mutableListOf<MilkyWayPlugin>()
@@ -30,6 +37,14 @@ object PluginHost : Server {
 
     override fun broadcast(message: String) = send(null, message)
 
+    override fun setBlock(x: Int, y: Int, z: Int, block: String) = placeBlock(x, y, z, block)
+
+    override fun registerCommand(name: String, description: String, handler: CommandHandler) {
+        require(commandName.matches(name)) { "Command names must be lowercase: $name" }
+        val previous = registry.putIfAbsent(name, RegisteredCommand(description, handler))
+        require(previous == null) { "Command already registered: $name" }
+    }
+
     @Suppress("UNCHECKED_CAST")
     override fun <E : Event> subscribe(type: Class<E>, listener: Consumer<E>) {
         synchronized(listeners) { listeners.add(Listener(type, listener as Consumer<Event>)) }
@@ -37,6 +52,25 @@ object PluginHost : Server {
 
     @JvmStatic
     private external fun send(xuid: String?, message: String)
+
+    @JvmStatic
+    private external fun kickPlayer(xuid: String, reason: String)
+
+    @JvmStatic
+    private external fun placeBlock(x: Int, y: Int, z: Int, block: String)
+
+    @JvmStatic
+    fun commands(): Array<String> =
+        registry.entries.sortedBy { it.key }.map { "${it.key}\t${it.value.description}" }.toTypedArray()
+
+    @JvmStatic
+    fun execute(xuid: String, line: String): Boolean {
+        val player = online[xuid] ?: return false
+        val parts = line.removePrefix("/").split(' ').filter { it.isNotEmpty() }
+        val command = registry[parts.firstOrNull() ?: return false] ?: return false
+        isolated { command.handler.execute(player, parts.drop(1)) }
+        return true
+    }
 
     @JvmStatic
     fun load(directory: String) {
@@ -70,6 +104,7 @@ object PluginHost : Server {
     fun shutdown() {
         plugins.asReversed().forEach { plugin -> isolated { plugin.onDisable() } }
         plugins.clear()
+        registry.clear()
         synchronized(listeners) { listeners.clear() }
         loaders.forEach { loader -> isolated { loader.close() } }
         loaders.clear()

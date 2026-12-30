@@ -8,10 +8,11 @@ use milkyway_network::{
     Channel, ClientAuth, ClientIdentity, Jwt, Message, NetworkConfig, NetworkConnection,
     NetworkError, NetworkServer, ServerInfo, TokenVerifier,
 };
-use milkyway_plugin_host::PluginHost;
-use crate::chat::ChatHub;
+use milkyway_plugin_host::{PluginAction, PluginHost};
+use crate::chat::{ChatHub, Outbound};
 use milkyway_protocol::bedrock::{
-    TextPacket, TEXT_TYPE_CHAT,
+    TextPacket, TEXT_TYPE_CHAT, encode_available_commands, encode_update_block,
+    AVAILABLE_COMMANDS_PACKET_ID, COMMAND_REQUEST_PACKET_ID, UPDATE_BLOCK_PACKET_ID,
     PacketViolationWarningPacket,
     BatchCompression, BatchError, BedrockBatch, BedrockPacket, BedrockPacketCodec,
     ClientCacheBlobStatusPacket,
@@ -185,13 +186,39 @@ impl ServerRuntime {
             max_loaded_chunks: 4096,
         })?);
         let chat = ChatHub::default();
+        let (blocks, mut block_changes) = mpsc::channel::<([i32; 3], String)>(BLOCK_QUEUE_CAPACITY);
+        let world = game_world.clone();
+        let block_hub = chat.clone();
+        tokio::spawn(async move {
+            while let Some((position, block)) = block_changes.recv().await {
+                match world.set_named_block(position, &block).await {
+                    Ok(Some(hash)) => block_hub.deliver(None, Outbound::Block { position, hash }),
+                    Ok(None) => tracing::warn!(block, "plugin used an unknown block"),
+                    Err(error) => tracing::warn!(%error, "plugin block change failed"),
+                }
+            }
+        });
         let plugins = match &config.plugins {
             Some(plugins) => {
                 let hub = chat.clone();
                 let host = PluginHost::start(
                     &plugins.runtime_directory,
                     &plugins.plugin_directory,
-                    Box::new(move |target, message| hub.deliver(target.as_deref(), &message)),
+                    Box::new(move |action| match action {
+                        PluginAction::Message { target, text } => {
+                            if !text.is_empty() {
+                                hub.deliver(target.as_deref(), Outbound::Message(text));
+                            }
+                        }
+                        PluginAction::Kick { xuid, reason } => {
+                            hub.deliver(Some(&xuid), Outbound::Kick(reason));
+                        }
+                        PluginAction::SetBlock { position, block } => {
+                            if blocks.try_send((position, block)).is_err() {
+                                tracing::warn!("dropped a plugin block change because the queue is full");
+                            }
+                        }
+                    }),
                 )?;
                 Some(Arc::new(host))
             }
@@ -987,6 +1014,7 @@ async fn run_login_exchange(
 }
 
 const PLAYER_CHUNK_VIEW_RADIUS: i32 = 2;
+const BLOCK_QUEUE_CAPACITY: usize = 4096;
 const MAX_CHAT_CHARACTERS: usize = 512;
 const PLAYER_EYE_HEIGHT: f32 = 1.62;
 
@@ -1359,8 +1387,12 @@ async fn run_play_session(
     name: &str,
     view_radius: i32,
     chunk_stream: &mut ChunkStreamState,
-    outbox: &mut mpsc::Receiver<String>,
+    outbox: &mut mpsc::Receiver<Outbound>,
 ) -> Result<()> {
+    if let Some(plugins) = config.plugins.as_ref().filter(|plugins| !plugins.commands().is_empty()) {
+        let payload = encode_available_commands(version, plugins.commands())?;
+        send_raw_packet(connection, AVAILABLE_COMMANDS_PACKET_ID, payload, compression).await?;
+    }
     loop {
         let received = {
             let receive = receive_message_or_disconnect(
@@ -1375,9 +1407,19 @@ async fn run_play_session(
             loop {
                 tokio::select! {
                     received = &mut receive => break received?,
-                    Some(message) = outbox.recv() => {
-                        send_packet(connection, &TextPacket::raw(message), version, Some(compression)).await?;
-                    }
+                    Some(outbound) = outbox.recv() => match outbound {
+                        Outbound::Message(message) => {
+                            send_packet(connection, &TextPacket::raw(message), version, Some(compression)).await?;
+                        }
+                        Outbound::Block { position, hash } => {
+                            let payload = encode_update_block(position, hash)?;
+                            send_raw_packet(connection, UPDATE_BLOCK_PACKET_ID, payload, compression).await?;
+                        }
+                        Outbound::Kick(reason) => {
+                            send_disconnect(connection, version, 46, &reason, Some(compression)).await?;
+                            return Ok(());
+                        }
+                    },
                 }
             }
         };
@@ -1539,7 +1581,24 @@ async fn run_play_session(
                         None => Some(message.to_owned()),
                     };
                     if let Some(message) = message {
-                        config.chat.deliver(None, &format!("<{name}> {message}"));
+                        config.chat.deliver(None, Outbound::Message(format!("<{name}> {message}")));
+                    }
+                }
+                id if id == COMMAND_REQUEST_PACKET_ID => {
+                    let mut reader = Reader::new(&packet.payload);
+                    let Ok(line) = reader.read_string() else {
+                        tracing::debug!("ignored malformed command request");
+                        continue;
+                    };
+                    if line.chars().count() > MAX_CHAT_CHARACTERS {
+                        continue;
+                    }
+                    let handled = match &config.plugins {
+                        Some(plugins) => plugins.execute(xuid, &line).await,
+                        None => false,
+                    };
+                    if !handled {
+                        config.chat.deliver(Some(xuid), Outbound::Message("Unknown command".to_owned()));
                     }
                 }
                 5 => return Ok(()),

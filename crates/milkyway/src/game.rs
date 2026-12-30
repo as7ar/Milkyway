@@ -46,8 +46,28 @@ pub enum GameWorldError {
     InvalidChunkRadius,
 }
 
-const AIR_NETWORK_HASH: u32 = 3_690_217_760;
-const STONE_NETWORK_HASH: u32 = 2_150_698_529;
+const BLOCK_NAMES: [&str; 7] = [
+    "minecraft:air",
+    "minecraft:stone",
+    "minecraft:dirt",
+    "minecraft:grass_block",
+    "minecraft:cobblestone",
+    "minecraft:oak_planks",
+    "minecraft:glass",
+];
+
+fn block_network_hash(name: &str) -> u32 {
+    let mut data = vec![10, 0, 0, 8, 4, 0];
+    data.extend_from_slice(b"name");
+    data.extend_from_slice(&(name.len() as u16).to_le_bytes());
+    data.extend_from_slice(name.as_bytes());
+    data.extend_from_slice(&[10, 6, 0]);
+    data.extend_from_slice(b"states");
+    data.extend_from_slice(&[0, 0]);
+    data.iter().fold(0x811c_9dc5, |hash, byte| {
+        (hash ^ u32::from(*byte)).wrapping_mul(0x0100_0193)
+    })
+}
 
 #[derive(Debug)]
 pub struct GameWorld {
@@ -235,10 +255,10 @@ impl GameWorld {
             min_section_y,
             max_section_y,
             0,
-            |state| match state {
-                BlockStateId::AIR => Some(AIR_NETWORK_HASH),
-                BlockStateId(1) => Some(STONE_NETWORK_HASH),
-                _ => None,
+            |state| {
+                BLOCK_NAMES
+                    .get(state.0 as usize)
+                    .map(|name| block_network_hash(name))
             },
         )?;
         Ok(LevelChunkPacket {
@@ -441,6 +461,24 @@ impl GameWorld {
         Ok(false)
     }
 
+    pub async fn set_named_block(
+        &self,
+        position: [i32; 3],
+        name: &str,
+    ) -> Result<Option<u32>, GameWorldError> {
+        let Some(index) = BLOCK_NAMES.iter().position(|known| *known == name) else {
+            return Ok(None);
+        };
+        let position = BlockPos::new(position[0], position[1], position[2]);
+        self.world
+            .generate_chunk(&self.generator, position.chunk_pos())
+            .await?;
+        self.world
+            .set_block(position, BlockStateId(index as u32))
+            .await?;
+        Ok(Some(block_network_hash(name)))
+    }
+
     pub async fn spawn_chunk_packet(&self) -> Result<LevelChunkPacket, GameWorldError> {
         let position = self.ensure_spawn_chunk().await?;
         self.encode_chunk_packet(position).await
@@ -456,6 +494,12 @@ impl GameWorld {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn computes_reference_block_network_hashes() {
+        assert_eq!(block_network_hash("minecraft:air"), 3_690_217_760);
+        assert_eq!(block_network_hash("minecraft:stone"), 2_150_698_529);
+    }
     use milkyway_world::{BlockPos, Dimension};
 
     fn game_world() -> GameWorld {

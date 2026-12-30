@@ -3,16 +3,24 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::thread::{self, JoinHandle};
 
-use jni::objects::{JClass, JString, JValue};
+use jni::objects::{JClass, JObjectArray, JString, JValue};
+use jni::sys::jint;
 use jni::{InitArgsBuilder, JNIEnv, JNIVersion, JavaVM, NativeMethod};
 use tokio::sync::{mpsc, oneshot};
 
 const HOST_CLASS: &str = "kr/asxar/milkyway/runtime/PluginHost";
 const COMMAND_CAPACITY: usize = 1024;
 
-pub type MessageSink = Box<dyn Fn(Option<String>, String) + Send + Sync>;
+pub type ActionSink = Box<dyn Fn(PluginAction) + Send + Sync>;
 
-static SINK: OnceLock<MessageSink> = OnceLock::new();
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PluginAction {
+    Message { target: Option<String>, text: String },
+    Kick { xuid: String, reason: String },
+    SetBlock { position: [i32; 3], block: String },
+}
+
+static SINK: OnceLock<ActionSink> = OnceLock::new();
 
 #[derive(Debug, thiserror::Error)]
 pub enum PluginHostError {
@@ -28,16 +36,18 @@ enum Command {
     Join(String, String),
     Quit(String),
     Chat(String, String, oneshot::Sender<Option<String>>),
+    Execute(String, String, oneshot::Sender<bool>),
     Shutdown,
 }
 
 pub struct PluginHost {
     commands: mpsc::Sender<Command>,
     thread: Option<JoinHandle<()>>,
+    registered: Vec<(String, String)>,
 }
 
 impl PluginHost {
-    pub fn start(runtime: &Path, plugins: &Path, sink: MessageSink) -> Result<Self, PluginHostError> {
+    pub fn start(runtime: &Path, plugins: &Path, sink: ActionSink) -> Result<Self, PluginHostError> {
         let classpath = classpath(runtime)?;
         SINK.set(sink).map_err(|_| PluginHostError::AlreadyRunning)?;
         let plugins = plugins.to_string_lossy().into_owned();
@@ -47,13 +57,27 @@ impl PluginHost {
             .name("milkyway-plugins".to_owned())
             .spawn(move || run(classpath, plugins, receiver, ready))
             .map_err(|error| PluginHostError::Jvm(error.to_string()))?;
-        started
+        let registered = started
             .recv()
             .map_err(|_| PluginHostError::Jvm("plugin thread stopped during startup".to_owned()))??;
         Ok(Self {
             commands,
             thread: Some(thread),
+            registered,
         })
+    }
+
+    pub fn commands(&self) -> &[(String, String)] {
+        &self.registered
+    }
+
+    pub async fn execute(&self, xuid: &str, line: &str) -> bool {
+        let (reply, response) = oneshot::channel();
+        let command = Command::Execute(xuid.to_owned(), line.to_owned(), reply);
+        if self.commands.send(command).await.is_err() {
+            return false;
+        }
+        response.await.unwrap_or(false)
     }
 
     pub async fn join(&self, xuid: &str, name: &str) {
@@ -112,26 +136,49 @@ fn boot(classpath: &str) -> Result<JavaVM, String> {
     JavaVM::new(arguments).map_err(|error| error.to_string())
 }
 
-fn load(env: &mut JNIEnv<'_>, plugins: &str) -> jni::errors::Result<()> {
+fn load(env: &mut JNIEnv<'_>, plugins: &str) -> jni::errors::Result<Vec<(String, String)>> {
     let class = env.find_class(HOST_CLASS)?;
     env.register_native_methods(
         &class,
-        &[NativeMethod {
-            name: "send".into(),
-            sig: "(Ljava/lang/String;Ljava/lang/String;)V".into(),
-            fn_ptr: send as *mut c_void,
-        }],
+        &[
+            NativeMethod {
+                name: "send".into(),
+                sig: "(Ljava/lang/String;Ljava/lang/String;)V".into(),
+                fn_ptr: send as *mut c_void,
+            },
+            NativeMethod {
+                name: "kickPlayer".into(),
+                sig: "(Ljava/lang/String;Ljava/lang/String;)V".into(),
+                fn_ptr: kick as *mut c_void,
+            },
+            NativeMethod {
+                name: "placeBlock".into(),
+                sig: "(IIILjava/lang/String;)V".into(),
+                fn_ptr: place_block as *mut c_void,
+            },
+        ],
     )?;
     let directory = env.new_string(plugins)?;
     env.call_static_method(&class, "load", "(Ljava/lang/String;)V", &[JValue::Object(&directory)])?;
-    Ok(())
+    let entries = env
+        .call_static_method(&class, "commands", "()[Ljava/lang/String;", &[])?
+        .l()?;
+    let entries = JObjectArray::from(entries);
+    let mut commands = Vec::new();
+    for index in 0..env.get_array_length(&entries)? {
+        let entry = JString::from(env.get_object_array_element(&entries, index)?);
+        let entry = String::from(env.get_string(&entry)?);
+        let (name, description) = entry.split_once('\t').unwrap_or((&entry, ""));
+        commands.push((name.to_owned(), description.to_owned()));
+    }
+    Ok(commands)
 }
 
 fn run(
     classpath: String,
     plugins: String,
     mut commands: mpsc::Receiver<Command>,
-    ready: std::sync::mpsc::Sender<Result<(), PluginHostError>>,
+    ready: std::sync::mpsc::Sender<Result<Vec<(String, String)>, PluginHostError>>,
 ) {
     let vm = match boot(&classpath) {
         Ok(vm) => vm,
@@ -147,12 +194,15 @@ fn run(
             return;
         }
     };
-    if let Err(error) = load(&mut env, &plugins) {
-        let _ = env.exception_describe();
-        let _ = ready.send(Err(PluginHostError::Jvm(error.to_string())));
-        return;
-    }
-    let _ = ready.send(Ok(()));
+    let registered = match load(&mut env, &plugins) {
+        Ok(registered) => registered,
+        Err(error) => {
+            let _ = env.exception_describe();
+            let _ = ready.send(Err(PluginHostError::Jvm(error.to_string())));
+            return;
+        }
+    };
+    let _ = ready.send(Ok(registered));
 
     while let Some(command) = commands.blocking_recv() {
         if matches!(command, Command::Shutdown) {
@@ -203,9 +253,35 @@ fn dispatch(env: &mut JNIEnv<'_>, command: Command) -> jni::errors::Result<()> {
             };
             let _ = reply.send(result);
         }
+        Command::Execute(xuid, line, reply) => {
+            let xuid = env.new_string(xuid)?;
+            let line = env.new_string(line)?;
+            let handled = env
+                .call_static_method(
+                    HOST_CLASS,
+                    "execute",
+                    "(Ljava/lang/String;Ljava/lang/String;)Z",
+                    &[JValue::Object(&xuid), JValue::Object(&line)],
+                )?
+                .z()?;
+            let _ = reply.send(handled);
+        }
         Command::Shutdown => {}
     }
     Ok(())
+}
+
+fn read(env: &mut JNIEnv<'_>, value: &JString<'_>) -> Option<String> {
+    if value.is_null() {
+        return None;
+    }
+    env.get_string(value).ok().map(String::from)
+}
+
+fn emit(action: PluginAction) {
+    if let Some(sink) = SINK.get() {
+        sink(action);
+    }
 }
 
 extern "system" fn send<'local>(
@@ -214,16 +290,36 @@ extern "system" fn send<'local>(
     target: JString<'local>,
     message: JString<'local>,
 ) {
-    let Some(sink) = SINK.get() else {
+    let target = read(&mut env, &target);
+    if let Some(text) = read(&mut env, &message) {
+        emit(PluginAction::Message { target, text });
+    }
+}
+
+extern "system" fn kick<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    xuid: JString<'local>,
+    reason: JString<'local>,
+) {
+    let (Some(xuid), Some(reason)) = (read(&mut env, &xuid), read(&mut env, &reason)) else {
         return;
     };
-    let target = if target.is_null() {
-        None
-    } else {
-        env.get_string(&target).ok().map(String::from)
-    };
-    let Ok(message) = env.get_string(&message).map(String::from) else {
-        return;
-    };
-    sink(target, message);
+    emit(PluginAction::Kick { xuid, reason });
+}
+
+extern "system" fn place_block<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    x: jint,
+    y: jint,
+    z: jint,
+    block: JString<'local>,
+) {
+    if let Some(block) = read(&mut env, &block) {
+        emit(PluginAction::SetBlock {
+            position: [x, y, z],
+            block,
+        });
+    }
 }
