@@ -147,6 +147,37 @@ impl BedrockPacketCodec for ServerboundLoadingScreenPacket {
     }
 }
 
+/// Client report for a server packet that could not be processed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PacketViolationWarningPacket {
+    pub violation_type: i32,
+    pub severity: i32,
+    pub packet_id: i32,
+    pub context: String,
+}
+
+impl BedrockPacketCodec for PacketViolationWarningPacket {
+    const ID: u32 = 156;
+
+    fn encode_payload(&self, version: ProtocolVersion, writer: &mut Writer) -> Result<()> {
+        ensure_supported_version(version)?;
+        writer.write_var_i32(self.violation_type)?;
+        writer.write_var_i32(self.severity)?;
+        writer.write_var_i32(self.packet_id)?;
+        writer.write_string(&self.context)
+    }
+
+    fn decode_payload(version: ProtocolVersion, reader: &mut Reader<'_>) -> Result<Self> {
+        ensure_supported_version(version)?;
+        Ok(Self {
+            violation_type: reader.read_var_i32()?,
+            severity: reader.read_var_i32()?,
+            packet_id: reader.read_var_i32()?,
+            context: reader.read_string()?,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

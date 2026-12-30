@@ -9,6 +9,7 @@ use milkyway_network::{
     NetworkError, NetworkServer, ServerInfo, TokenVerifier,
 };
 use milkyway_protocol::bedrock::{
+    PacketViolationWarningPacket,
     BatchCompression, BatchError, BedrockBatch, BedrockPacket, BedrockPacketCodec,
     ClientCacheBlobStatusPacket,
     ClientToServerHandshakePacket, CodecError, CompressionError, DisconnectMessages,
@@ -1020,17 +1021,7 @@ async fn receive_initial_world_requests(
                     }
                     loading_screen_started = true;
                 }
-                _ => {
-                    send_disconnect(
-                        connection,
-                        version,
-                        49,
-                        "Unexpected packet during initial world setup.",
-                        Some(compression),
-                    )
-                    .await?;
-                    return Ok(None);
-                }
+                id => tracing::debug!(id, "ignored packet during initial world setup"),
             }
         }
     }
@@ -1128,17 +1119,7 @@ async fn receive_initial_world_completion(
                     }
                     loading_screen_ended = true;
                 }
-                _ => {
-                    send_disconnect(
-                        connection,
-                        version,
-                        49,
-                        "Unexpected packet while completing initial world initialization.",
-                        Some(compression),
-                    )
-                    .await?;
-                    return Ok(false);
-                }
+                id => tracing::debug!(id, "ignored packet during world initialization"),
             }
         }
     }
@@ -1226,6 +1207,10 @@ async fn receive_bootstrap_batch(
                 return Ok(None);
             }
             tracing::trace!("ignored ClientCacheBlobStatus because blob caching is disabled");
+            continue;
+        }
+        if packet.id == PacketViolationWarningPacket::ID as u16 {
+            log_violation_warning(version, &packet.payload);
             continue;
         }
         packets.push(packet.clone());
@@ -1459,11 +1444,30 @@ async fn run_play_session(
                         return Ok(());
                     }
                 }
+                id if id == PacketViolationWarningPacket::ID as u16 => {
+                    log_violation_warning(version, &packet.payload);
+                }
                 5 => return Ok(()),
-                _ => {}
+                id => tracing::trace!(id, "ignored gameplay packet"),
             }
         }
     }
+}
+
+/// Logs which server packet the client failed to process and why.
+fn log_violation_warning(version: ProtocolVersion, payload: &[u8]) {
+    let mut reader = Reader::new(payload);
+    let Ok(warning) = PacketViolationWarningPacket::decode_payload(version, &mut reader) else {
+        tracing::warn!("client sent a malformed PacketViolationWarning");
+        return;
+    };
+    tracing::warn!(
+        packet_id = warning.packet_id,
+        violation_type = warning.violation_type,
+        severity = warning.severity,
+        context = %warning.context,
+        "client rejected a server packet"
+    );
 }
 
 fn is_mojang_identity_domain(domain: &str) -> bool {
