@@ -112,8 +112,8 @@ impl BedrockPacketCodec for ServerboundLoadingScreenPacket {
     fn encode_payload(&self, version: ProtocolVersion, writer: &mut Writer) -> Result<()> {
         ensure_supported_version(version)?;
         let value = match self.loading_screen_type {
-            ServerboundLoadingScreenType::StartLoadingScreen => 0,
-            ServerboundLoadingScreenType::EndLoadingScreen => 1,
+            ServerboundLoadingScreenType::StartLoadingScreen => 1,
+            ServerboundLoadingScreenType::EndLoadingScreen => 2,
         };
         writer.write_var_i32(value)?;
         writer.write_bool(self.loading_screen_id.is_some())?;
@@ -126,8 +126,8 @@ impl BedrockPacketCodec for ServerboundLoadingScreenPacket {
     fn decode_payload(version: ProtocolVersion, reader: &mut Reader<'_>) -> Result<Self> {
         ensure_supported_version(version)?;
         let loading_screen_type = match reader.read_var_i32()? {
-            0 => ServerboundLoadingScreenType::StartLoadingScreen,
-            1 => ServerboundLoadingScreenType::EndLoadingScreen,
+            1 => ServerboundLoadingScreenType::StartLoadingScreen,
+            2 => ServerboundLoadingScreenType::EndLoadingScreen,
             value => {
                 return Err(CodecError::UnsupportedEnumValue {
                     type_name: "ServerboundLoadingScreenType",
@@ -188,11 +188,11 @@ mod tests {
     }
 
     #[test]
-    fn loading_screen_uses_protocol_enum_values_zero_and_one() {
+    fn loading_screen_uses_protocol_enum_values_one_and_two() {
         let version = ProtocolVersion::V1_26_70;
         for (loading_screen_type, expected) in [
-            (ServerboundLoadingScreenType::StartLoadingScreen, vec![0, 0]),
-            (ServerboundLoadingScreenType::EndLoadingScreen, vec![1, 0]),
+            (ServerboundLoadingScreenType::StartLoadingScreen, vec![1, 0]),
+            (ServerboundLoadingScreenType::EndLoadingScreen, vec![2, 0]),
         ] {
             let packet = ServerboundLoadingScreenPacket {
                 loading_screen_type,
