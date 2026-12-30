@@ -84,9 +84,7 @@ impl SubChunk {
         for state in palette {
             let runtime_id = resolve_runtime_id(state)
                 .ok_or(ChunkSerializationError::MissingRuntimeId(state))?;
-            let runtime_id = i32::try_from(runtime_id)
-                .map_err(|_| ChunkSerializationError::RuntimeIdOutOfRange(runtime_id))?;
-            runtime_palette.push(runtime_id);
+            runtime_palette.push(i32::from_ne_bytes(runtime_id.to_ne_bytes()));
         }
 
         let bits_per_index = network_bits_for_palette(runtime_palette.len());
@@ -268,8 +266,7 @@ impl ChunkColumn {
                 data.push(0xFF);
             }
         }
-        write_var_i32(&mut data, 0);
-        write_var_i32(&mut data, 0);
+        data.push(0);
 
         if data.len() > MAX_NETWORK_CHUNK_DATA_SIZE {
             return Err(ChunkSerializationError::SizeLimitExceeded);

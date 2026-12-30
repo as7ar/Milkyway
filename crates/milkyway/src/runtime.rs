@@ -852,7 +852,8 @@ async fn run_login_exchange(
     let mut start_game = StartGamePacket::default();
     start_game.entity_unique_id = entity_unique_id;
     start_game.entity_runtime_id = player.runtime_id().0;
-    start_game.position = [position.x, position.y, position.z];
+    start_game.position = [position.x, position.y + PLAYER_EYE_HEIGHT, position.z];
+    start_game.block_network_ids_are_hashes = true;
     start_game.settings = LevelSettings {
         dimension: dimension_id,
         default_spawn: SpawnPosition {
@@ -932,6 +933,8 @@ async fn run_login_exchange(
 }
 
 const PLAYER_CHUNK_VIEW_RADIUS: i32 = 2;
+/// Offset between a player's feet and the position carried by Bedrock movement packets.
+const PLAYER_EYE_HEIGHT: f32 = 1.62;
 
 async fn receive_initial_world_requests(
     connection: &NetworkConnection,
@@ -1360,8 +1363,12 @@ async fn run_play_session(
         for packet in batch.packets() {
             match packet.id {
                 144 => {
-                    let input = match PlayerAuthInputPacket::decode(version, &packet.payload) {
+                    let mut input = match PlayerAuthInputPacket::decode(version, &packet.payload) {
                         Ok(input) => input,
+                        Err(CodecError::UnsupportedPacketFeature(feature)) => {
+                            tracing::debug!(feature, "ignored player input with an unsupported feature");
+                            continue;
+                        }
                         Err(error) => {
                             tracing::debug!(%error, "Rejected malformed or unsupported PlayerAuthInput packet");
                             send_disconnect(
@@ -1375,6 +1382,7 @@ async fn run_play_session(
                             return Ok(());
                         }
                     };
+                    input.position.y -= PLAYER_EYE_HEIGHT;
                     let movement = match config.game_world.apply_player_input(xuid, &input).await {
                         Ok(movement) => movement,
                         Err(error) => {
@@ -1390,17 +1398,16 @@ async fn run_play_session(
                             return Ok(());
                         }
                     };
-                    send_chunk_publisher_update(
-                        connection,
-                        movement.position,
-                        view_radius,
-                        version,
-                        compression,
-                    )
-                    .await?;
-
                     let center = ChunkStreamState::center(movement.position);
                     if center != chunk_stream.center {
+                        send_chunk_publisher_update(
+                            connection,
+                            movement.position,
+                            view_radius,
+                            version,
+                            compression,
+                        )
+                        .await?;
                         let chunks = config
                             .game_world
                             .chunk_packets_around(movement.position, view_radius)
@@ -1415,7 +1422,7 @@ async fn run_play_session(
                         let correction = CorrectPlayerMovePredictionPacket {
                             position: [
                                 movement.position.x,
-                                movement.position.y,
+                                movement.position.y + PLAYER_EYE_HEIGHT,
                                 movement.position.z,
                             ],
                             position_delta: [

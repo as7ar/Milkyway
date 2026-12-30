@@ -11,7 +11,7 @@ fn encodes_empty_chunk_biomes_and_empty_payload_sections() {
     assert_eq!(encoded.data, {
         let mut expected = vec![1, 0];
         expected.extend(std::iter::repeat_n(0xFF, 23));
-        expected.extend([0, 0]);
+        expected.extend([0]);
         expected
     });
 }
@@ -33,8 +33,8 @@ fn encodes_sparse_sub_chunks_before_biomes_and_empty_entity_arrays() {
         &[9, 0, 0xFC, 9, 0, 0xFD, 9, 0, 0xFE, 9, 0, 0xFF]
     );
     assert_eq!(&encoded.data[12..16], &[9, 1, 0, 3]);
-    assert!(encoded.data[..encoded.data.len() - 2].ends_with(&[0xFF; 23]));
-    assert_eq!(&encoded.data[encoded.data.len() - 2..], &[0, 0]);
+    assert!(encoded.data[..encoded.data.len() - 1].ends_with(&[0xFF; 23]));
+    assert_eq!(encoded.data.last(), Some(&0));
 }
 
 #[test]
