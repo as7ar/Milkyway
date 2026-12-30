@@ -74,6 +74,27 @@ async fn main() {
         let world = GameWorld::new(WorldSettings::default()).unwrap();
         let chunks = world.chunk_packets_around(Vec3 { x: 0.5, y: 65.0, z: 0.5 }, 0).await.unwrap();
         emit(version, &chunks[0]);
+        let player = PlayerView {
+            uuid: [1; 16],
+            runtime_id: 2,
+            unique_id: 2,
+            name: "ASTAR".to_owned(),
+            xuid: "1".to_owned(),
+            position: [0.5, 64.0, 0.5],
+            pitch: 10.0,
+            yaw: -90.0,
+            head_yaw: -90.0,
+            on_ground: true,
+        };
+        for (id, payload) in [
+            (PLAYER_LIST_PACKET_ID, encode_player_list_add(&player)),
+            (ADD_PLAYER_PACKET_ID, encode_add_player(&player)),
+            (MOVE_ACTOR_ABSOLUTE_PACKET_ID, encode_move_actor(&player)),
+            (REMOVE_ACTOR_PACKET_ID, encode_remove_actor(2)),
+            (PLAYER_LIST_PACKET_ID, encode_player_list_remove(&player.uuid)),
+        ] {
+            print_line(version, u32::from(id), &payload.unwrap());
+        }
         for (id, payload) in initial_player_state_packets(1, 1).unwrap() {
             print_line(version, u32::from(id), &payload);
         }

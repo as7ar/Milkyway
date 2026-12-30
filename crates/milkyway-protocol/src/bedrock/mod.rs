@@ -10,6 +10,7 @@ mod network_chunk_publisher_update;
 mod packets;
 mod player_auth_input;
 mod player_state;
+mod player_view;
 mod resource_packs;
 mod registries;
 mod initialization;
@@ -65,4 +66,9 @@ pub use start_game::{
 };
 pub use text::{TextPacket, TEXT_TYPE_CHAT, TEXT_TYPE_RAW};
 pub use player_state::initial_player_state_packets;
+pub use player_view::{
+    encode_add_player, encode_move_actor, encode_player_list_add, encode_player_list_remove,
+    encode_remove_actor, PlayerView, ADD_PLAYER_PACKET_ID, MOVE_ACTOR_ABSOLUTE_PACKET_ID,
+    PLAYER_LIST_PACKET_ID, REMOVE_ACTOR_PACKET_ID,
+};
 pub use version::ProtocolVersion;

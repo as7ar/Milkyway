@@ -12,7 +12,10 @@ use milkyway_plugin_host::{PluginAction, PluginHost};
 use crate::chat::{ChatHub, Outbound};
 use milkyway_protocol::bedrock::{
     TextPacket, TEXT_TYPE_CHAT, encode_available_commands, encode_update_block,
-    initial_player_state_packets, AVAILABLE_COMMANDS_PACKET_ID, COMMAND_REQUEST_PACKET_ID, UPDATE_BLOCK_PACKET_ID,
+    initial_player_state_packets, AVAILABLE_COMMANDS_PACKET_ID, encode_add_player,
+    encode_move_actor, encode_player_list_add, encode_player_list_remove, encode_remove_actor,
+    PlayerView, ADD_PLAYER_PACKET_ID, MOVE_ACTOR_ABSOLUTE_PACKET_ID, PLAYER_LIST_PACKET_ID,
+    REMOVE_ACTOR_PACKET_ID, COMMAND_REQUEST_PACKET_ID, UPDATE_BLOCK_PACKET_ID,
     PacketViolationWarningPacket,
     BatchCompression, BatchError, BedrockBatch, BedrockPacket, BedrockPacketCodec,
     ClientCacheBlobStatusPacket,
@@ -996,6 +999,23 @@ async fn run_login_exchange(
         .as_deref()
         .unwrap_or(&authenticated.xuid);
     let mut outbox = config.chat.join(&authenticated.xuid);
+    let mut uuid = [0; 16];
+    for (target, source) in uuid.iter_mut().rev().zip(authenticated.xuid.bytes().rev()) {
+        *target = source;
+    }
+    uuid[0] = 0x4D;
+    config.chat.show(PlayerView {
+        uuid,
+        runtime_id: player.runtime_id().0,
+        unique_id: entity_unique_id,
+        name: name.to_owned(),
+        xuid: authenticated.xuid.clone(),
+        position: [position.x, position.y, position.z],
+        pitch: 0.0,
+        yaw: 0.0,
+        head_yaw: 0.0,
+        on_ground: true,
+    });
     if let Some(plugins) = &config.plugins {
         plugins.join(&authenticated.xuid, name).await;
     }
@@ -1421,6 +1441,22 @@ async fn run_play_session(
                             let payload = encode_update_block(position, hash)?;
                             send_raw_packet(connection, UPDATE_BLOCK_PACKET_ID, payload, compression).await?;
                         }
+                        Outbound::Spawn(player) => {
+                            let list = encode_player_list_add(&player)?;
+                            send_raw_packet(connection, PLAYER_LIST_PACKET_ID, list, compression).await?;
+                            let spawn = encode_add_player(&player)?;
+                            send_raw_packet(connection, ADD_PLAYER_PACKET_ID, spawn, compression).await?;
+                        }
+                        Outbound::Move(player) => {
+                            let payload = encode_move_actor(&player)?;
+                            send_raw_packet(connection, MOVE_ACTOR_ABSOLUTE_PACKET_ID, payload, compression).await?;
+                        }
+                        Outbound::Despawn { uuid, unique_id } => {
+                            let actor = encode_remove_actor(unique_id)?;
+                            send_raw_packet(connection, REMOVE_ACTOR_PACKET_ID, actor, compression).await?;
+                            let list = encode_player_list_remove(&uuid)?;
+                            send_raw_packet(connection, PLAYER_LIST_PACKET_ID, list, compression).await?;
+                        }
                         Outbound::Kick(reason) => {
                             send_disconnect(connection, version, 46, &reason, Some(compression)).await?;
                             return Ok(());
@@ -1513,6 +1549,13 @@ async fn run_play_session(
                             return Ok(());
                         }
                     };
+                    config.chat.relocate(
+                        xuid,
+                        [movement.position.x, movement.position.y, movement.position.z],
+                        [movement.rotation.pitch, movement.rotation.yaw, input.head_rotation],
+                        movement.on_ground,
+                    );
+
                     let center = ChunkStreamState::center(movement.position);
                     if center != chunk_stream.center {
                         send_chunk_publisher_update(
