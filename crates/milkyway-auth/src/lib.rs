@@ -425,8 +425,11 @@ fn validate_claims_at(claims: &Value, now: i64) -> std::result::Result<(), Strin
         }
     }
 
-    if !claims.get("cpk").is_some_and(Value::is_object) {
-        return Err("GameServerToken is missing its client public key".to_owned());
+    let has_client_public_key = claims.get("cpk").is_some_and(|cpk| {
+        cpk.is_object() || cpk.as_str().is_some_and(|value| !value.trim().is_empty())
+    });
+    if !has_client_public_key {
+        return Err("GameServerToken is missing or has an invalid client public key".to_owned());
     }
     Ok(())
 }
@@ -603,5 +606,34 @@ mod tests {
         claims["aud"] = serde_json::json!(["api://another-service", MOJANG_AUDIENCE]);
 
         assert!(validate_claims(&claims).is_ok());
+    }
+
+    #[test]
+    fn accepts_cpk_as_a_base64_spki_string() {
+        let now = current_unix_time();
+        let mut claims = valid_claims_at(now);
+        claims["cpk"] = Value::String("base64-encoded-spki".to_owned());
+
+        assert!(validate_claims(&claims).is_ok());
+    }
+
+    #[test]
+    fn accepts_cpk_as_a_json_encoded_jwk_string() {
+        let now = current_unix_time();
+        let mut claims = valid_claims_at(now);
+        claims["cpk"] = Value::String(r#"{"kty":"EC","crv":"P-384","x":"x","y":"y"}"#.to_owned());
+
+        assert!(validate_claims(&claims).is_ok());
+    }
+
+    #[test]
+    fn rejects_empty_or_non_string_cpk_values() {
+        let now = current_unix_time();
+        let mut claims = valid_claims_at(now);
+        claims["cpk"] = Value::String("  ".to_owned());
+        assert!(validate_claims(&claims).is_err());
+
+        claims["cpk"] = Value::Bool(true);
+        assert!(validate_claims(&claims).is_err());
     }
 }
