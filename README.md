@@ -55,6 +55,8 @@ Options:
 - `--public-ip <IP>`: public IP advertised in ICE candidates; repeatable for multiple addresses
 - `--identity <PATH>`: server identity PEM path (default: `data/nethernet/server_identity_key.pem`)
 - `--allow-unauthenticated`: disable transport identity verification for local testing only
+- `--plugins <DIR>`: start a JVM and load plugin jars from the directory
+- `--plugin-runtime <DIR>`: plugin runtime jars (default: `modules/milkyway-runtime/build/runtime`)
 - `--help`: print usage
 
 The default configuration uses TCP port `19132` for HTTP signaling and UDP port `19132` for WebRTC. Open or forward both protocols. For a host behind a 1:1 NAT with a stable public IP, pass `--public-ip` and keep the forwarded UDP port equal to the configured UDP bind port:
@@ -70,6 +72,31 @@ cargo run -p milkyway -- --bind 127.0.0.1:19132 --allow-unauthenticated
 ```
 
 Unauthenticated mode is intentionally opt-in and must never be exposed on a public interface. It bypasses transport identity verification; it does not enable player login. The server handles Ctrl+C and performs its bounded runtime shutdown.
+
+## Plugins
+
+Plugins run in a JVM embedded in the server process. `JAVA_HOME` must point to the JDK.
+
+```sh
+./gradlew :modules:milkyway-runtime:installRuntime :modules:milkyway-plugin:jar
+cargo run --release -p milkyway -- --plugins modules/milkyway-plugin/build/libs
+```
+
+A plugin implements `MilkyWayPlugin` and registers its class name in `META-INF/services/kr.asxar.milkyway.MilkyWayPlugin`:
+
+```kotlin
+class WelcomePlugin : MilkyWayPlugin {
+    override fun onEnable(server: Server) {
+        server.on<PlayerJoinEvent> { server.broadcast("${it.player.name} joined the server") }
+    }
+}
+```
+
+Available now: join, quit and chat events, player list, direct and broadcast messages. Commands, world and entity APIs are not implemented yet.
+
+## Protocol conformance
+
+`cargo run -p milkyway --example conformance_dump -- 2259` prints server packets as `protocol id hex` lines, which can be decoded with [gophertunnel](https://github.com/Sandertv/gophertunnel) to check wire layouts.
 
 ## Networking and protocol status
 

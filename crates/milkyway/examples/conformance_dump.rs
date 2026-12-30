@@ -42,6 +42,13 @@ async fn main() {
             ..ResourcePackStackPacket::default()
         });
         emit(version, &StartGamePacket::default());
+        emit(version, &TextPacket::raw("server"));
+        emit(version, &TextPacket {
+            text_type: TEXT_TYPE_CHAT,
+            source_name: "ASTAR".to_owned(),
+            message: "hi".to_owned(),
+            xuid: "1".to_owned(),
+        });
         for &(id, payload) in initial_registry_packets(version).unwrap() {
             print_line(version, u32::from(id), payload);
         }

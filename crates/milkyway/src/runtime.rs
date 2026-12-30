@@ -8,7 +8,10 @@ use milkyway_network::{
     Channel, ClientAuth, ClientIdentity, Jwt, Message, NetworkConfig, NetworkConnection,
     NetworkError, NetworkServer, ServerInfo, TokenVerifier,
 };
+use milkyway_plugin_host::PluginHost;
+use crate::chat::ChatHub;
 use milkyway_protocol::bedrock::{
+    TextPacket, TEXT_TYPE_CHAT,
     PacketViolationWarningPacket,
     BatchCompression, BatchError, BedrockBatch, BedrockPacket, BedrockPacketCodec,
     ClientCacheBlobStatusPacket,
@@ -25,6 +28,7 @@ use milkyway_protocol::bedrock::{
 };
 use milkyway_world::{BlockPos, Dimension, WorldSettings};
 use crate::{GameWorld, GameWorldError, PlayerSession, PlayerSessionRegistry, SessionError};
+use tokio::sync::mpsc;
 use tokio::sync::watch;
 use tokio::task::{JoinError, JoinSet};
 use tokio::time::timeout;
@@ -33,6 +37,8 @@ pub type Result<T> = std::result::Result<T, ServerError>;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ServerError {
+    #[error(transparent)]
+    Plugin(#[from] milkyway_plugin_host::PluginHostError),
     #[error(transparent)]
     Network(#[from] NetworkError),
     #[error(transparent)]
@@ -63,6 +69,13 @@ pub enum ServerError {
     MissingRegistryData(u32),
 }
 
+/// Locations of the JVM plugin runtime jars and of the plugin jars.
+#[derive(Debug, Clone)]
+pub struct PluginConfig {
+    pub runtime_directory: std::path::PathBuf,
+    pub plugin_directory: std::path::PathBuf,
+}
+
 #[derive(Debug, Clone)]
 pub struct ServerConfig {
     pub network: NetworkConfig,
@@ -70,6 +83,7 @@ pub struct ServerConfig {
     pub idle_timeout: Duration,
     pub shutdown_timeout: Duration,
     pub compression_threshold: u16,
+    pub plugins: Option<PluginConfig>,
 }
 
 impl ServerConfig {
@@ -102,6 +116,7 @@ impl ServerConfig {
             idle_timeout: Duration::from_secs(120),
             shutdown_timeout: Duration::from_secs(5),
             compression_threshold: 256,
+            plugins: None,
         }
     }
 }
@@ -115,6 +130,8 @@ pub struct ServerRuntime {
     handshake_signer: Arc<BedrockHandshakeSigner>,
     player_sessions: PlayerSessionRegistry,
     game_world: Arc<GameWorld>,
+    chat: ChatHub,
+    plugins: Option<Arc<PluginHost>>,
 }
 
 impl ServerRuntime {
@@ -168,7 +185,22 @@ impl ServerRuntime {
             spawn: BlockPos::new(0, 64, 0),
             max_loaded_chunks: 4096,
         })?);
+        let chat = ChatHub::default();
+        let plugins = match &config.plugins {
+            Some(plugins) => {
+                let hub = chat.clone();
+                let host = PluginHost::start(
+                    &plugins.runtime_directory,
+                    &plugins.plugin_directory,
+                    Box::new(move |target, message| hub.deliver(target.as_deref(), &message)),
+                )?;
+                Some(Arc::new(host))
+            }
+            None => None,
+        };
         Ok(Self {
+            chat,
+            plugins,
             network,
             config,
             auth_refresh_shutdown,
@@ -195,6 +227,8 @@ impl ServerRuntime {
             handshake_signer: self.handshake_signer.clone(),
             player_sessions: self.player_sessions.clone(),
             game_world: self.game_world.clone(),
+            chat: self.chat.clone(),
+            plugins: self.plugins.clone(),
         };
 
         if *shutdown.borrow() {
@@ -277,6 +311,8 @@ struct SessionConfig {
     handshake_signer: Arc<BedrockHandshakeSigner>,
     player_sessions: PlayerSessionRegistry,
     game_world: Arc<GameWorld>,
+    chat: ChatHub,
+    plugins: Option<Arc<PluginHost>>,
 }
 
 async fn handle_connection(
@@ -919,20 +955,36 @@ async fn run_login_exchange(
         return Ok(());
     }
     tracing::info!("Bedrock player entered the initial world session");
-    run_play_session(
+    let name = authenticated
+        .display_name
+        .as_deref()
+        .unwrap_or(&authenticated.xuid);
+    let mut outbox = config.chat.join(&authenticated.xuid);
+    if let Some(plugins) = &config.plugins {
+        plugins.join(&authenticated.xuid, name).await;
+    }
+    let result = run_play_session(
         connection,
         config,
         shutdown,
         version,
         &compression,
         &authenticated.xuid,
+        name,
         view_radius,
         &mut chunk_stream,
+        &mut outbox,
     )
-    .await
+    .await;
+    config.chat.leave(&authenticated.xuid);
+    if let Some(plugins) = &config.plugins {
+        plugins.quit(&authenticated.xuid).await;
+    }
+    result
 }
 
 const PLAYER_CHUNK_VIEW_RADIUS: i32 = 2;
+const MAX_CHAT_CHARACTERS: usize = 512;
 /// Offset between a player's feet and the position carried by Bedrock movement packets.
 const PLAYER_EYE_HEIGHT: f32 = 1.62;
 
@@ -1302,19 +1354,32 @@ async fn run_play_session(
     version: ProtocolVersion,
     compression: &BatchCompression,
     xuid: &str,
+    name: &str,
     view_radius: i32,
     chunk_stream: &mut ChunkStreamState,
+    outbox: &mut mpsc::Receiver<String>,
 ) -> Result<()> {
     loop {
-        let Some(message) = receive_message_or_disconnect(
-            connection,
-            shutdown,
-            config.idle_timeout,
-            version,
-            Some(compression),
-            "Timed out while waiting for player input.",
-        )
-        .await?
+        let received = {
+            let receive = receive_message_or_disconnect(
+                connection,
+                shutdown,
+                config.idle_timeout,
+                version,
+                Some(compression),
+                "Timed out while waiting for player input.",
+            );
+            tokio::pin!(receive);
+            loop {
+                tokio::select! {
+                    received = &mut receive => break received?,
+                    Some(message) = outbox.recv() => {
+                        send_packet(connection, &TextPacket::raw(message), version, Some(compression)).await?;
+                    }
+                }
+            }
+        };
+        let Some(message) = received
         else {
             return Ok(());
         };
@@ -1453,6 +1518,27 @@ async fn run_play_session(
                 }
                 id if id == PacketViolationWarningPacket::ID as u16 => {
                     log_violation_warning(version, &packet.payload);
+                }
+                id if id == TextPacket::ID as u16 => {
+                    let mut reader = Reader::new(&packet.payload);
+                    let Ok(text) = TextPacket::decode_payload(version, &mut reader) else {
+                        tracing::debug!("ignored unsupported text packet");
+                        continue;
+                    };
+                    let message = text.message.trim();
+                    if text.text_type != TEXT_TYPE_CHAT
+                        || message.is_empty()
+                        || message.chars().count() > MAX_CHAT_CHARACTERS
+                    {
+                        continue;
+                    }
+                    let message = match &config.plugins {
+                        Some(plugins) => plugins.chat(xuid, message).await,
+                        None => Some(message.to_owned()),
+                    };
+                    if let Some(message) = message {
+                        config.chat.deliver(None, &format!("<{name}> {message}"));
+                    }
                 }
                 5 => return Ok(()),
                 id => tracing::trace!(id, "ignored gameplay packet"),
@@ -2517,6 +2603,28 @@ mod tests {
             .send(&compression.encode(&completion_batch).unwrap())
             .await
             .unwrap();
+
+        let chat = TextPacket {
+            text_type: TEXT_TYPE_CHAT,
+            source_name: "spoofed".to_owned(),
+            message: " hello ".to_owned(),
+            xuid: String::new(),
+        };
+        let chat = encode_packet(&chat, version).unwrap();
+        client
+            .send(&compression.encode(&chat).unwrap())
+            .await
+            .unwrap();
+        let echoed = timeout(Duration::from_secs(5), client.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let echoed = BedrockBatch::decode(&compression.decode(&echoed.payload).unwrap()).unwrap();
+        assert_eq!(echoed.packets()[0].id, TextPacket::ID as u16);
+        let mut reader = Reader::new(&echoed.packets()[0].payload);
+        let echoed = TextPacket::decode_payload(version, &mut reader).unwrap();
+        assert!(echoed.message.starts_with('<') && echoed.message.ends_with("> hello"));
+        assert!(!echoed.message.contains("spoofed"));
 
         client.close().await;
         shutdown.send(true).unwrap();

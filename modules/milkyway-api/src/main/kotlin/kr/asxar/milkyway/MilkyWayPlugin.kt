@@ -1,13 +1,10 @@
 package kr.asxar.milkyway
 
 /**
- * Entry point implemented by a Kotlin plugin loaded by the MilkyWay server.
- *
- * The server owns plugin discovery and lifecycle invocation. A plugin must
- * never start, stop, or embed the server process.
+ * Entry point of a plugin, discovered through `META-INF/services/kr.asxar.milkyway.MilkyWayPlugin`.
  */
 interface MilkyWayPlugin {
-    fun onEnable()
+    fun onEnable(server: Server)
 
-    fun onDisable()
+    fun onDisable() {}
 }

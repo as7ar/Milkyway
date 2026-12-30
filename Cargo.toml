@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/milkyway", "crates/milkyway-api", "crates/milkyway-auth", "crates/milkyway-entity", "crates/milkyway-network", "crates/milkyway-protocol", "crates/milkyway-scheduler", "crates/milkyway-world"]
+members = ["crates/milkyway", "crates/milkyway-api", "crates/milkyway-auth", "crates/milkyway-entity", "crates/milkyway-network", "crates/milkyway-plugin-host", "crates/milkyway-protocol", "crates/milkyway-scheduler", "crates/milkyway-world"]
 
 [workspace.package]
 version = "0.1.0"
@@ -13,5 +13,6 @@ milkyway-auth = { path = "crates/milkyway-auth" }
 milkyway-entity = { path = "crates/milkyway-entity" }
 milkyway-protocol = { path = "crates/milkyway-protocol" }
 milkyway-network = { path = "crates/milkyway-network" }
+milkyway-plugin-host = { path = "crates/milkyway-plugin-host" }
 milkyway-scheduler = { path = "crates/milkyway-scheduler" }
 milkyway-world = { path = "crates/milkyway-world" }

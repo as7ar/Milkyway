@@ -1,8 +1,10 @@
+pub mod chat;
 mod game;
 mod physics;
 mod runtime;
 mod session;
 
+pub use runtime::PluginConfig;
 pub use game::{GameWorld, GameWorldError, PlayerMovementResult};
 pub use runtime::{Result as RuntimeResult, ServerConfig, ServerError, ServerRuntime};
 pub use session::{PlayerSession, PlayerSessionRegistry, SessionError};

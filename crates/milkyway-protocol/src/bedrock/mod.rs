@@ -12,6 +12,7 @@ mod resource_packs;
 mod registries;
 mod initialization;
 mod start_game;
+mod text;
 mod version;
 
 pub use client_cache_blob_status::{ClientCacheBlobStatusPacket, MAX_CLIENT_CACHE_BLOB_IDS};
@@ -56,4 +57,5 @@ pub use start_game::{
     PlayerMovementSettings, ServerTelemetryData, SpawnPosition, StartGamePacket,
     MAX_START_GAME_EXPERIMENTS, MAX_START_GAME_GAME_RULES,
 };
+pub use text::{TextPacket, TEXT_TYPE_CHAT, TEXT_TYPE_RAW};
 pub use version::ProtocolVersion;

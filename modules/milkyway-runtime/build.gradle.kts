@@ -1,23 +1,20 @@
 plugins {
-    kotlin("jvm") version "2.4.21"
+    alias(libs.plugins.kotlin.jvm)
 }
 
 group = rootProject.group
 version = rootProject.version
 
-
-repositories {
-    mavenCentral()
-}
-
 dependencies {
-    testImplementation(kotlin("test"))
+    implementation(project(":modules:milkyway-api"))
 }
 
 kotlin {
     jvmToolchain(25)
 }
 
-tasks.test {
-    useJUnitPlatform()
+tasks.register<Sync>("installRuntime") {
+    from(tasks.jar)
+    from(configurations.runtimeClasspath)
+    into(layout.buildDirectory.dir("runtime"))
 }

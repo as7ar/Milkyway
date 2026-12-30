@@ -3,7 +3,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use milkyway::{ServerConfig, ServerError, ServerRuntime};
+use milkyway::{PluginConfig, ServerConfig, ServerError, ServerRuntime};
 use tokio::sync::watch;
 
 struct Arguments {
@@ -13,6 +13,8 @@ struct Arguments {
     identity_path: PathBuf,
     allow_unauthenticated: bool,
     include_loopback_candidates: bool,
+    plugin_directory: Option<PathBuf>,
+    plugin_runtime_directory: PathBuf,
 }
 
 fn parse_arguments(args: impl IntoIterator<Item = String>) -> Result<Option<Arguments>, String> {
@@ -24,6 +26,8 @@ fn parse_arguments(args: impl IntoIterator<Item = String>) -> Result<Option<Argu
     let mut identity_path = PathBuf::from("data/nethernet/server_identity_key.pem");
     let mut allow_unauthenticated = false;
     let mut include_loopback_candidates = false;
+    let mut plugin_directory = None;
+    let mut plugin_runtime_directory = PathBuf::from("modules/milkyway-runtime/build/runtime");
     let mut args = args.into_iter();
 
     while let Some(argument) = args.next() {
@@ -63,6 +67,18 @@ fn parse_arguments(args: impl IntoIterator<Item = String>) -> Result<Option<Argu
                         .ok_or_else(|| "--identity requires a file path".to_owned())?,
                 );
             }
+            "--plugins" => {
+                plugin_directory = Some(PathBuf::from(
+                    args.next()
+                        .ok_or_else(|| "--plugins requires a directory".to_owned())?,
+                ));
+            }
+            "--plugin-runtime" => {
+                plugin_runtime_directory = PathBuf::from(
+                    args.next()
+                        .ok_or_else(|| "--plugin-runtime requires a directory".to_owned())?,
+                );
+            }
             "--allow-unauthenticated" => allow_unauthenticated = true,
             "--include-loopback-candidates" => include_loopback_candidates = true,
             _ => return Err(format!("unknown argument: {argument}")),
@@ -78,6 +94,8 @@ fn parse_arguments(args: impl IntoIterator<Item = String>) -> Result<Option<Argu
         identity_path,
         allow_unauthenticated,
         include_loopback_candidates,
+        plugin_directory,
+        plugin_runtime_directory,
     }))
 }
 
@@ -98,6 +116,9 @@ Options:
                      Disable transport identity verification (local testing only)
   --include-loopback-candidates
                      Advertise loopback ICE candidates (same-PC testing only)
+  --plugins <DIR>    Start the JVM and load Kotlin/Java plugins from DIR
+  --plugin-runtime <DIR>
+                     Plugin runtime jars [default: modules/milkyway-runtime/build/runtime]
   -h, --help         Print this help"
     );
 }
@@ -149,6 +170,10 @@ async fn main() -> ExitCode {
     config.network.transport.udp_bind_addrs = vec![arguments.udp_bind_address];
     config.network.transport.public_ips = arguments.public_ips;
     config.network.transport.include_loopback_candidates = arguments.include_loopback_candidates;
+    config.plugins = arguments.plugin_directory.map(|plugin_directory| PluginConfig {
+        runtime_directory: arguments.plugin_runtime_directory,
+        plugin_directory,
+    });
     let server = match ServerRuntime::bind(config).await {
         Ok(server) => server,
         Err(error) => {
