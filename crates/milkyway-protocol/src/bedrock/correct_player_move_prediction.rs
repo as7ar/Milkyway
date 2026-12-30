@@ -53,6 +53,7 @@ impl BedrockPacketCodec for CorrectPlayerMovePredictionPacket {
         for value in self.rotation {
             writer.write_f32_le(value)?;
         }
+        writer.write_bool(false)?;
         writer.write_bool(self.on_ground)?;
         writer.write_var_u64(self.tick)?;
         Ok(())
@@ -68,18 +69,26 @@ impl BedrockPacketCodec for CorrectPlayerMovePredictionPacket {
                 "vehicle movement correction",
             ));
         }
+        let position = [
+            reader.read_f32_le()?,
+            reader.read_f32_le()?,
+            reader.read_f32_le()?,
+        ];
+        let position_delta = [
+            reader.read_f32_le()?,
+            reader.read_f32_le()?,
+            reader.read_f32_le()?,
+        ];
+        let rotation = [reader.read_f32_le()?, reader.read_f32_le()?];
+        if reader.read_bool()? {
+            return Err(CodecError::UnsupportedPacketFeature(
+                "vehicle angular velocity",
+            ));
+        }
         let packet = Self {
-            position: [
-                reader.read_f32_le()?,
-                reader.read_f32_le()?,
-                reader.read_f32_le()?,
-            ],
-            position_delta: [
-                reader.read_f32_le()?,
-                reader.read_f32_le()?,
-                reader.read_f32_le()?,
-            ],
-            rotation: [reader.read_f32_le()?, reader.read_f32_le()?],
+            position,
+            position_delta,
+            rotation,
             on_ground: reader.read_bool()?,
             tick: reader.read_var_u64()?,
         };

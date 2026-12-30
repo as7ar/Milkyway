@@ -4,7 +4,7 @@ use super::version::ProtocolVersion;
 
 pub const MAX_START_GAME_GAME_RULES: usize = 128;
 pub const MAX_START_GAME_EXPERIMENTS: usize = 64;
-const EMPTY_PLAYER_PROPERTY_NBT: &[u8; 4] = &[0x0A, 0x00, 0x00, 0x00];
+const EMPTY_PLAYER_PROPERTY_NBT: &[u8; 3] = &[0x0A, 0x00, 0x00];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct SpawnPosition {
