@@ -739,71 +739,20 @@ async fn run_login_exchange(
                 .await?;
                 return Ok(());
             }
-            let Some(message) = receive_message_or_disconnect(
+            let Some(packet) = receive_packet(
                 connection,
                 shutdown,
                 config.idle_timeout,
                 version,
-                Some(&compression),
+                &compression,
+                ResourcePackClientResponsePacket::ID as u16,
                 "Timed out waiting for resource pack download completion.",
             )
             .await?
             else {
                 return Ok(());
             };
-            if message.channel != Channel::Reliable {
-                send_disconnect(
-                    connection,
-                    version,
-                    49,
-                    "Expected resource pack response on the reliable channel.",
-                    Some(&compression),
-                )
-                .await?;
-                return Ok(());
-            }
-            let decompressed = match compression.decode(&message.payload) {
-                Ok(batch) => batch,
-                Err(_) => {
-                    send_disconnect(
-                        connection,
-                        version,
-                        49,
-                        "Invalid compressed resource pack response.",
-                        Some(&compression),
-                    )
-                    .await?;
-                    return Ok(());
-                }
-            };
-            let batch = match BedrockBatch::decode(&decompressed) {
-                Ok(batch) => batch,
-                Err(_) => {
-                    send_disconnect(
-                        connection,
-                        version,
-                        49,
-                        "Invalid resource pack response batch.",
-                        Some(&compression),
-                    )
-                    .await?;
-                    return Ok(());
-                }
-            };
-            if batch.packets().len() != 1
-                || batch.packets()[0].id != ResourcePackClientResponsePacket::ID as u16
-            {
-                send_disconnect(
-                    connection,
-                    version,
-                    49,
-                    "Expected resource pack download completion.",
-                    Some(&compression),
-                )
-                .await?;
-                return Ok(());
-            }
-            let mut reader = Reader::new(&batch.packets()[0].payload);
+            let mut reader = Reader::new(&packet.payload);
             if !matches!(
                 ResourcePackClientResponsePacket::decode_payload(version, &mut reader)
                     .map(|packet| packet.response),
@@ -819,7 +768,6 @@ async fn run_login_exchange(
                 .await?;
                 return Ok(());
             }
-        }
         ResourcePackClientResponse::DownloadingFinished => {}
         ResourcePackClientResponse::ResourcePackStackFinished => {
             send_disconnect(
@@ -1639,26 +1587,43 @@ async fn receive_packet(
 
         let mut expected_packet = None;
         for packet in batch.packets() {
-            if packet.id == expected_id && expected_packet.is_none() {
-                expected_packet = Some(packet.clone());
-                continue;
+            match packet.id {
+                129 => {
+                    let mut reader = Reader::new(&packet.payload);
+                    if reader.read_bool().is_err() || !reader.is_empty() {
+                        send_disconnect(
+                            connection,
+                            version,
+                            49,
+                            "Invalid ClientCacheStatus packet.",
+                            Some(compression),
+                        )
+                        .await?;
+                        return Ok(None);
+                    }
+                    tracing::debug!("accepted ClientCacheStatus during resource pack negotiation");
+                }
+                id if id == expected_id && expected_packet.is_none() => {
+                    expected_packet = Some(packet.clone());
+                }
+                _ => {
+                    tracing::warn!(
+                        expected_packet_id = expected_id,
+                        received_packet_id = packet.id,
+                        ?packet_ids,
+                        "unexpected packet during resource pack negotiation"
+                    );
+                    send_disconnect(
+                        connection,
+                        version,
+                        49,
+                        "Unexpected packet during resource pack negotiation.",
+                        Some(compression),
+                    )
+                    .await?;
+                    return Ok(None);
+                }
             }
-
-            tracing::warn!(
-                expected_packet_id = expected_id,
-                received_packet_id = packet.id,
-                ?packet_ids,
-                "unexpected packet during resource pack negotiation"
-            );
-            send_disconnect(
-                connection,
-                version,
-                49,
-                "Unexpected packet during resource pack negotiation.",
-                Some(compression),
-            )
-            .await?;
-            return Ok(None);
         }
 
         if expected_packet.is_some() {
