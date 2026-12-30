@@ -17,7 +17,7 @@ fn print_line(version: ProtocolVersion, id: u32, payload: &[u8]) {
 #[tokio::main]
 async fn main() {
     let selected = std::env::args().nth(1).and_then(|value| value.parse().ok()).unwrap_or(2259);
-    for version in ProtocolVersion::from_number(selected) {
+    if let Some(version) = ProtocolVersion::from_number(selected) {
         emit(version, &NetworkSettingsPacket {
             compression_threshold: 256,
             compression_algorithm: PacketCompressionAlgorithm::Zlib,
