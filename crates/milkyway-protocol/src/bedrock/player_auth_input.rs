@@ -92,7 +92,7 @@ impl PlayerAuthInputPacket {
 
         let mut seen = std::collections::HashSet::with_capacity(flags.len());
         for flag in flags {
-            if !matches!(*flag, 0 | 1 | 3..=53 | 56..=65) {
+            if !matches!(*flag, 0..=65) {
                 return Err(CodecError::UnsupportedEnumValue {
                     type_name: "PlayerAuthInputData",
                     value: u64::try_from(*flag).unwrap_or(u64::MAX),
@@ -387,7 +387,7 @@ mod tests {
             value.encode_payload(ProtocolVersion::V1_26_70, &mut writer),
             Err(CodecError::InvalidPacketFields(_))
         ));
-        value.input_flags = vec![54];
+        value.input_flags = vec![66];
         assert!(matches!(
             value.encode_payload(ProtocolVersion::V1_26_70, &mut writer),
             Err(CodecError::UnsupportedEnumValue { .. })
@@ -441,5 +441,23 @@ mod tests {
             PlayerAuthInputPacket::decode(ProtocolVersion(2272), &[]),
             Err(CodecError::UnsupportedProtocolVersion(2272))
         ));
+    }
+}
+
+#[cfg(test)]
+mod reference_tests {
+    use super::*;
+
+    #[test]
+    fn decodes_input_encoded_by_the_reference_implementation() {
+        let hex = "0000803f0000004000004040000080400000a04000000000000000000000000003046c6e010002000000000000000007000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000";
+        let payload: Vec<u8> = (0..hex.len())
+            .step_by(2)
+            .map(|index| u8::from_str_radix(&hex[index..index + 2], 16).unwrap())
+            .collect();
+        let packet = PlayerAuthInputPacket::decode(ProtocolVersion::V1_26_70, &payload).unwrap();
+        assert_eq!(packet.input_flags, vec![2, 54, 55]);
+        assert_eq!(packet.position, PlayerAuthVec3::new(3.0, 4.0, 5.0));
+        assert_eq!(packet.client_tick, 7);
     }
 }
