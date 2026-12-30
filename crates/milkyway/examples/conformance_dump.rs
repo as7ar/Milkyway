@@ -74,6 +74,9 @@ async fn main() {
         let world = GameWorld::new(WorldSettings::default()).unwrap();
         let chunks = world.chunk_packets_around(Vec3 { x: 0.5, y: 65.0, z: 0.5 }, 0).await.unwrap();
         emit(version, &chunks[0]);
+        for (id, payload) in initial_player_state_packets(1, 1).unwrap() {
+            print_line(version, u32::from(id), &payload);
+        }
         emit(version, &PlayStatusPacket { status: PlayStatus::PlayerSpawn });
         emit(version, &CorrectPlayerMovePredictionPacket {
             position: [0.0, 65.0, 0.0],

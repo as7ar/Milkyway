@@ -12,7 +12,7 @@ use milkyway_plugin_host::{PluginAction, PluginHost};
 use crate::chat::{ChatHub, Outbound};
 use milkyway_protocol::bedrock::{
     TextPacket, TEXT_TYPE_CHAT, encode_available_commands, encode_update_block,
-    AVAILABLE_COMMANDS_PACKET_ID, COMMAND_REQUEST_PACKET_ID, UPDATE_BLOCK_PACKET_ID,
+    initial_player_state_packets, AVAILABLE_COMMANDS_PACKET_ID, COMMAND_REQUEST_PACKET_ID, UPDATE_BLOCK_PACKET_ID,
     PacketViolationWarningPacket,
     BatchCompression, BatchError, BedrockBatch, BedrockPacket, BedrockPacketCodec,
     ClientCacheBlobStatusPacket,
@@ -925,6 +925,8 @@ async fn run_login_exchange(
         },
         ..LevelSettings::default()
     };
+    start_game.settings.player_permissions = 1;
+    start_game.enable_item_stack_net_manager = true;
     start_game.level_name = settings.name.clone();
     start_game.server_version = version.game_version().to_owned();
     start_game.movement_settings = PlayerMovementSettings {
@@ -960,6 +962,10 @@ async fn run_login_exchange(
     send_chunk_publisher_update(connection, position, view_radius, version, &compression).await?;
     for chunk_packet in initial_chunks {
         send_packet(connection, &chunk_packet, version, Some(&compression)).await?;
+    }
+
+    for (packet_id, payload) in initial_player_state_packets(player.runtime_id().0, entity_unique_id)? {
+        send_raw_packet(connection, packet_id, payload, &compression).await?;
     }
 
     send_packet(
@@ -2627,6 +2633,16 @@ mod tests {
             let chunk_batch =
                 BedrockBatch::decode(&compression.decode(&chunk_message.payload).unwrap()).unwrap();
             assert_eq!(chunk_batch.packets()[0].id, LevelChunkPacket::ID as u16);
+        }
+
+        for expected_id in [187, 29, 39] {
+            let message = timeout(Duration::from_secs(5), client.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            let batch =
+                BedrockBatch::decode(&compression.decode(&message.payload).unwrap()).unwrap();
+            assert_eq!(batch.packets()[0].id, expected_id);
         }
 
         let spawn_message = timeout(Duration::from_secs(5), client.recv())

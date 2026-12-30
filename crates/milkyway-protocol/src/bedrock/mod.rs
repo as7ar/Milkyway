@@ -9,6 +9,7 @@ mod packet;
 mod network_chunk_publisher_update;
 mod packets;
 mod player_auth_input;
+mod player_state;
 mod resource_packs;
 mod registries;
 mod initialization;
@@ -63,4 +64,5 @@ pub use start_game::{
     MAX_START_GAME_EXPERIMENTS, MAX_START_GAME_GAME_RULES,
 };
 pub use text::{TextPacket, TEXT_TYPE_CHAT, TEXT_TYPE_RAW};
+pub use player_state::initial_player_state_packets;
 pub use version::ProtocolVersion;
