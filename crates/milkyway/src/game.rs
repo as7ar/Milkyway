@@ -9,7 +9,7 @@ use milkyway_entity::{
     Entity, EntityError, EntityId, EntityKind, EntityRegistry, EntityRuntimeId, Rotation, Transform, Vec3,
 };
 use milkyway_world::{
-    BlockPos, BlockStateId, ChunkPos, FlatGenerator, FlatLayer, World, WorldError, WorldGenerationError,
+    BlockPos, BlockStateId, ChunkPos, FlatGenerator, FlatLayer, World, WorldError, WorldGenerationError, TerrainError,
     WorldSettings,
 };
 use tokio::sync::{Mutex, RwLock};
@@ -26,6 +26,8 @@ pub enum GameWorldError {
     World(#[from] WorldError),
     #[error(transparent)]
     Generation(#[from] WorldGenerationError),
+    #[error(transparent)]
+    Terrain(#[from] TerrainError),
     #[error(transparent)]
     Entity(#[from] EntityError),
     #[error("player {0} already has an entity in this world")]
@@ -116,7 +118,7 @@ impl GameWorld {
 
         let id = self
             .next_entity_id
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
                 current.checked_add(1)
             })
             .map_err(|_| EntityError::EntityLimitExceeded {
@@ -328,7 +330,9 @@ impl GameWorld {
     ) -> Result<PlayerMovementResult, GameWorldError> {
         let requested = Vec3::new(input.position.x, input.position.y, input.position.z);
         let rotation = Rotation::new(input.rotation.x, input.rotation.y);
-        if !requested.is_finite()
+        if !requested.x.is_finite()
+            || !requested.y.is_finite()
+            || !requested.z.is_finite()
             || !rotation.pitch.is_finite()
             || !rotation.yaw.is_finite()
             || rotation.pitch.abs() > 90.0
