@@ -1,0 +1,66 @@
+use milkyway::GameWorld;
+use milkyway_entity::Vec3;
+use milkyway_protocol::bedrock::*;
+use milkyway_world::*;
+
+fn emit<P: BedrockPacketCodec>(version: ProtocolVersion, packet: &P) {
+    let mut writer = Writer::new(16 * 1024 * 1024);
+    packet.encode_payload(version, &mut writer).unwrap();
+    print_line(version, P::ID, &writer.into_inner());
+}
+
+fn print_line(version: ProtocolVersion, id: u32, payload: &[u8]) {
+    let hex: String = payload.iter().map(|byte| format!("{byte:02x}")).collect();
+    println!("{} {} {}", version.number(), id, hex);
+}
+
+#[tokio::main]
+async fn main() {
+    let selected = std::env::args().nth(1).and_then(|value| value.parse().ok()).unwrap_or(2259);
+    for version in ProtocolVersion::from_number(selected) {
+        emit(version, &NetworkSettingsPacket {
+            compression_threshold: 256,
+            compression_algorithm: PacketCompressionAlgorithm::Zlib,
+            client_throttle_enabled: false,
+            client_throttle_threshold: 0,
+            client_throttle_scalar: 0.0,
+            sctp_recovery_profile: (version.number() >= 2259).then_some(SctpRecoveryProfile::Default),
+        });
+        emit(version, &DisconnectPacket {
+            reason: 49,
+            hide_disconnect_reason: false,
+            messages: Some(DisconnectMessages {
+                message: "test".to_owned(),
+                filtered_message: String::new(),
+            }),
+        });
+        emit(version, &ServerToClientHandshakePacket { token: "a.b.c".to_owned() });
+        emit(version, &PlayStatusPacket { status: PlayStatus::LoginSuccess });
+        emit(version, &ResourcePacksInfoPacket::default());
+        emit(version, &ResourcePackStackPacket {
+            base_game_version: version.game_version().to_owned(),
+            ..ResourcePackStackPacket::default()
+        });
+        emit(version, &StartGamePacket::default());
+        for &(id, payload) in initial_registry_packets(version).unwrap() {
+            print_line(version, u32::from(id), payload);
+        }
+        emit(version, &ChunkRadiusUpdatedPacket { radius: 2 });
+        emit(version, &NetworkChunkPublisherUpdatePacket {
+            position: [0, 65, 0],
+            radius: 80,
+            saved_chunks: Vec::new(),
+        });
+        let world = GameWorld::new(WorldSettings::default()).unwrap();
+        let chunks = world.chunk_packets_around(Vec3 { x: 0.5, y: 65.0, z: 0.5 }, 0).await.unwrap();
+        emit(version, &chunks[0]);
+        emit(version, &PlayStatusPacket { status: PlayStatus::PlayerSpawn });
+        emit(version, &CorrectPlayerMovePredictionPacket {
+            position: [0.0, 65.0, 0.0],
+            position_delta: [0.0; 3],
+            rotation: [0.0; 2],
+            on_ground: true,
+            tick: 1,
+        });
+    }
+}
