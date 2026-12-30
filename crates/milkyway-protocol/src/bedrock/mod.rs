@@ -1,4 +1,5 @@
 mod batch;
+mod client_cache_blob_status;
 mod binary;
 mod chunks;
 mod compression;
@@ -13,6 +14,7 @@ mod initialization;
 mod start_game;
 mod version;
 
+pub use client_cache_blob_status::{ClientCacheBlobStatusPacket, MAX_CLIENT_CACHE_BLOB_IDS};
 pub use batch::{BatchError, BedrockBatch, BedrockPacket, MAX_BATCH_PACKETS, MAX_BATCH_SIZE};
 pub use binary::{
     CodecError, Reader, Result as CodecResult, Writer, DEFAULT_MAX_BUFFER_SIZE,
