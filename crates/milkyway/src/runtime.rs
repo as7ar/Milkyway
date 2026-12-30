@@ -1722,7 +1722,15 @@ async fn receive_message(
         }
         message = timeout(duration, connection.recv()) => {
             match message {
-                Ok(message) => Ok(message),
+                Ok(Some(message)) => {
+                    tracing::debug!(
+                        channel = ?message.channel,
+                        payload_len = message.payload.len(),
+                        "received Bedrock transport message"
+                    );
+                    Ok(Some(message))
+                }
+                Ok(None) => Ok(None),
                 Err(_) => Err(ServerError::SessionTimeout),
             }
         }
@@ -1736,6 +1744,13 @@ async fn send_disconnect(
     message: &str,
     compression: Option<&BatchCompression>,
 ) -> Result<()> {
+    tracing::warn!(
+        network_id = connection.network_id(),
+        reason,
+        message,
+        compressed = compression.is_some(),
+        "sending Bedrock disconnect"
+    );
     let packet = DisconnectPacket {
         reason,
         hide_disconnect_reason: false,
