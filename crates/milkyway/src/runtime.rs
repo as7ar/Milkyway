@@ -10,6 +10,7 @@ use milkyway_network::{
 };
 use milkyway_protocol::bedrock::{
     BatchCompression, BatchError, BedrockBatch, BedrockPacket, BedrockPacketCodec,
+    ClientCacheBlobStatusPacket,
     ClientToServerHandshakePacket, CodecError, CompressionError, DisconnectMessages,
     DisconnectPacket, LoginAuthenticationType, LoginPacket, NetworkSettingsPacket,
     PacketCompressionAlgorithm, PlayStatus, PlayStatusPacket, ProtocolVersion, Reader,
@@ -1192,8 +1193,8 @@ async fn receive_bootstrap_batch(
             return Ok(None);
         }
     };
-    match BedrockBatch::decode(&decompressed) {
-        Ok(batch) => Ok(Some(batch)),
+    let batch = match BedrockBatch::decode(&decompressed) {
+        Ok(batch) => batch,
         Err(_) => {
             send_disconnect(
                 connection,
@@ -1203,9 +1204,34 @@ async fn receive_bootstrap_batch(
                 Some(compression),
             )
             .await?;
-            Ok(None)
+            return Ok(None);
         }
+    };
+    let packet_ids = batch.packets().iter().map(|packet| packet.id).collect::<Vec<_>>();
+    tracing::debug!(?packet_ids, "received initial world setup packet batch");
+
+    let mut packets = Vec::with_capacity(batch.packets().len());
+    for packet in batch.packets() {
+        if packet.id == ClientCacheBlobStatusPacket::ID as u16 {
+            let mut reader = Reader::new(&packet.payload);
+            if ClientCacheBlobStatusPacket::decode_payload(version, &mut reader).is_err() {
+                send_disconnect(
+                    connection,
+                    version,
+                    49,
+                    "Invalid ClientCacheBlobStatus packet.",
+                    Some(compression),
+                )
+                .await?;
+                return Ok(None);
+            }
+            tracing::trace!("ignored ClientCacheBlobStatus because blob caching is disabled");
+            continue;
+        }
+        packets.push(packet.clone());
     }
+
+    Ok(Some(BedrockBatch::from_packets(packets)?))
 }
 
 async fn send_chunk_publisher_update(
@@ -1419,6 +1445,20 @@ async fn run_play_session(
                         send_packet(connection, &correction, version, Some(compression)).await?;
                     }
                 }
+                id if id == ClientCacheBlobStatusPacket::ID as u16 => {
+                    let mut reader = Reader::new(&packet.payload);
+                    if ClientCacheBlobStatusPacket::decode_payload(version, &mut reader).is_err() {
+                        send_disconnect(
+                            connection,
+                            version,
+                            49,
+                            "Invalid ClientCacheBlobStatus packet.",
+                            Some(compression),
+                        )
+                        .await?;
+                        return Ok(());
+                    }
+                }
                 5 => return Ok(()),
                 _ => {}
             }
@@ -1603,6 +1643,21 @@ async fn receive_packet(
                         return Ok(None);
                     }
                     tracing::debug!("accepted ClientCacheStatus during resource pack negotiation");
+                }
+                id if id == ClientCacheBlobStatusPacket::ID as u16 => {
+                    let mut reader = Reader::new(&packet.payload);
+                    if ClientCacheBlobStatusPacket::decode_payload(version, &mut reader).is_err() {
+                        send_disconnect(
+                            connection,
+                            version,
+                            49,
+                            "Invalid ClientCacheBlobStatus packet.",
+                            Some(compression),
+                        )
+                        .await?;
+                        return Ok(None);
+                    }
+                    tracing::trace!("ignored ClientCacheBlobStatus during resource pack negotiation");
                 }
                 id if id == expected_id && expected_packet.is_none() => {
                     expected_packet = Some(packet.clone());
@@ -2333,6 +2388,14 @@ mod tests {
             assert_eq!(registry_batch.packets()[0].id, expected_id);
         }
 
+        let cache_status = encode_packet(
+            &ClientCacheBlobStatusPacket {
+                missing_ids: vec![0x0102_0304_0506_0708],
+                found_ids: vec![0x8877_6655_4433_2211],
+            },
+            version,
+        )
+        .unwrap();
         let request_radius = encode_packet(
             &RequestChunkRadiusPacket {
                 radius: 8,
@@ -2341,8 +2404,27 @@ mod tests {
             version,
         )
         .unwrap();
+        let loading_screen_start = encode_packet(
+            &ServerboundLoadingScreenPacket {
+                loading_screen_type: ServerboundLoadingScreenType::StartLoadingScreen,
+                loading_screen_id: None,
+            },
+            version,
+        )
+        .unwrap();
+        let cache_status_packet = BedrockBatch::decode(&cache_status).unwrap().packets()[0].clone();
+        let request_radius_packet = BedrockBatch::decode(&request_radius).unwrap().packets()[0].clone();
+        let loading_screen_packet =
+            BedrockBatch::decode(&loading_screen_start).unwrap().packets()[0].clone();
+        let initial_world_requests = BedrockBatch::from_packets(vec![
+            cache_status_packet,
+            request_radius_packet,
+            loading_screen_packet,
+        ])
+        .encode()
+        .unwrap();
         client
-            .send(&compression.encode(&request_radius).unwrap())
+            .send(&compression.encode(&initial_world_requests).unwrap())
             .await
             .unwrap();
 
@@ -2358,19 +2440,6 @@ mod tests {
             ChunkRadiusUpdatedPacket::decode_payload(version, &mut reader).unwrap().radius,
             PLAYER_CHUNK_VIEW_RADIUS
         );
-
-        let loading_screen_start = encode_packet(
-            &ServerboundLoadingScreenPacket {
-                loading_screen_type: ServerboundLoadingScreenType::StartLoadingScreen,
-                loading_screen_id: None,
-            },
-            version,
-        )
-        .unwrap();
-        client
-            .send(&compression.encode(&loading_screen_start).unwrap())
-            .await
-            .unwrap();
 
         let publisher_message = timeout(Duration::from_secs(5), client.recv())
             .await
