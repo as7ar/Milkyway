@@ -15,10 +15,10 @@ struct Arguments {
 }
 
 fn parse_arguments(args: impl IntoIterator<Item = String>) -> Result<Option<Arguments>, String> {
-    let mut bind_address = "0.0.0.0:19132"
-        .parse()
+    let mut bind_address: SocketAddr = "0.0.0.0:19132"
+        .parse::<SocketAddr>()
         .expect("the default bind address is valid");
-    let mut udp_bind_address = None;
+    let mut udp_bind_address: Option<SocketAddr> = None;
     let mut public_ips = Vec::new();
     let mut identity_path = PathBuf::from("data/nethernet/server_identity_key.pem");
     let mut allow_unauthenticated = false;
@@ -66,9 +66,7 @@ fn parse_arguments(args: impl IntoIterator<Item = String>) -> Result<Option<Argu
         }
     }
 
-    let udp_bind_address = udp_bind_address.unwrap_or_else(|| {
-        SocketAddr::new(bind_address.ip(), bind_address.port())
-    });
+    let udp_bind_address = udp_bind_address.unwrap_or(bind_address);
 
     Ok(Some(Arguments {
         bind_address,
