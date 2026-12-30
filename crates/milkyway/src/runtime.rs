@@ -768,6 +768,7 @@ async fn run_login_exchange(
                 .await?;
                 return Ok(());
             }
+        }
         ResourcePackClientResponse::DownloadingFinished => {}
         ResourcePackClientResponse::ResourcePackStackFinished => {
             send_disconnect(
