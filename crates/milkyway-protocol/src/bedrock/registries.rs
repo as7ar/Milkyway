@@ -1,18 +1,28 @@
 use super::ProtocolVersion;
 
+const PRE_START_GAME: &[(u16, &[u8])] = &[
+    (313, include_bytes!("../../data/bedrock/common/jigsaw_structure_data.bin")),
+    (337, include_bytes!("../../data/bedrock/common/voxel_shapes.bin")),
+];
+const EMPTY_CREATIVE_CONTENT: &[u8] = &[0, 0];
+
 const V1_26_60: &'static [(u16, &'static [u8])] = &[
     (162, include_bytes!("../../data/bedrock/1.26.60/item_registry.bin")),
-    (145, include_bytes!("../../data/bedrock/1.26.60/creative_content.bin")),
+    (145, EMPTY_CREATIVE_CONTENT),
     (122, include_bytes!("../../data/bedrock/1.26.60/biome_definition_list.bin")),
     (119, include_bytes!("../../data/bedrock/1.26.60/available_actor_identifiers.bin")),
 ];
 
 const V1_26_70: &'static [(u16, &'static [u8])] = &[
     (162, include_bytes!("../../data/bedrock/1.26.70/item_registry.bin")),
-    (145, include_bytes!("../../data/bedrock/1.26.70/creative_content.bin")),
+    (145, EMPTY_CREATIVE_CONTENT),
     (122, include_bytes!("../../data/bedrock/1.26.70/biome_definition_list.bin")),
     (119, include_bytes!("../../data/bedrock/1.26.70/available_actor_identifiers.bin")),
 ];
+
+pub fn pre_start_game_packets() -> &'static [(u16, &'static [u8])] {
+    PRE_START_GAME
+}
 
 pub fn initial_registry_packets(version: ProtocolVersion) -> Option<&'static [(u16, &'static [u8])]> {
     match version {

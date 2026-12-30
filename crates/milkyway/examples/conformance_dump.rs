@@ -49,6 +49,9 @@ async fn main() {
             message: "hi".to_owned(),
             xuid: "1".to_owned(),
         });
+        for &(id, payload) in pre_start_game_packets() {
+            print_line(version, u32::from(id), payload);
+        }
         for &(id, payload) in initial_registry_packets(version).unwrap() {
             print_line(version, u32::from(id), payload);
         }

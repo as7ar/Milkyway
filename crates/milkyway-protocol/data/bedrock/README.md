@@ -22,3 +22,9 @@ Each file contains the packet payload bytes only. MilkyWay adds the Bedrock pack
 | 119 | AvailableActorIdentifiers |
 
 The captures are version-specific. Do not reuse a payload across protocol versions without verifying it against that version's server.
+
+## Pre-StartGame payloads
+
+`common/voxel_shapes.bin` and `common/jigsaw_structure_data.bin` are sent before StartGame and are identical for protocols 2225 and 2259. The voxel shapes come from [Dragonfly](https://github.com/df-mc/dragonfly) `server/world/voxel_shapes.nbt` (MIT, license included), encoded with gophertunnel.
+
+CreativeContent is currently sent empty because the captured payload refers to sequential block runtime IDs, while the server uses block network hashes.

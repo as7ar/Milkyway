@@ -22,7 +22,7 @@ use milkyway_protocol::bedrock::{
     ResourcePackStackPacket, ResourcePacksInfoPacket, SctpRecoveryProfile,
     ServerToClientHandshakePacket, StartGamePacket, LevelSettings, SpawnPosition, Writer,
     PlayerAuthInputPacket, CorrectPlayerMovePredictionPacket, PlayerMovementSettings,
-    LevelChunkPacket, NetworkChunkPublisherUpdatePacket, initial_registry_packets,
+    LevelChunkPacket, NetworkChunkPublisherUpdatePacket, initial_registry_packets, pre_start_game_packets,
     RequestChunkRadiusPacket, ChunkRadiusUpdatedPacket, ServerboundLoadingScreenPacket,
     ServerboundLoadingScreenType, SetLocalPlayerAsInitializedPacket,
 };
@@ -904,6 +904,10 @@ async fn run_login_exchange(
         rewind_history_size: 20,
         server_authoritative_block_breaking: false,
     };
+    start_game.settings.base_game_version = version.game_version().to_owned();
+    for &(packet_id, payload) in pre_start_game_packets() {
+        send_raw_packet(connection, packet_id, payload.to_vec(), &compression).await?;
+    }
     send_packet(connection, &start_game, version, Some(&compression)).await?;
 
     let registry_packets = initial_registry_packets(version)
@@ -2462,6 +2466,16 @@ mod tests {
             .send(&compression.encode(&stack_finished).unwrap())
             .await
             .unwrap();
+
+        for expected_id in [313, 337] {
+            let message = timeout(Duration::from_secs(5), client.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            let batch =
+                BedrockBatch::decode(&compression.decode(&message.payload).unwrap()).unwrap();
+            assert_eq!(batch.packets()[0].id, expected_id);
+        }
 
         let start_game_message = timeout(Duration::from_secs(5), client.recv())
             .await

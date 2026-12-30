@@ -40,7 +40,7 @@ pub use packets::{
     SctpRecoveryProfile, ServerToClientHandshakePacket, MAX_HANDSHAKE_TOKEN_SIZE,
     MAX_LOGIN_TOKENS_SIZE,
 };
-pub use registries::initial_registry_packets;
+pub use registries::{initial_registry_packets, pre_start_game_packets};
 pub use initialization::{
     ChunkRadiusUpdatedPacket, RequestChunkRadiusPacket, ServerboundLoadingScreenPacket,
     SetLocalPlayerAsInitializedPacket,
