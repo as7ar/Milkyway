@@ -317,7 +317,14 @@ async fn run_login_exchange(
     else {
         return Ok(());
     };
+    tracing::debug!(
+        channel = ?message.channel,
+        payload_len = message.payload.len(),
+        payload_prefix = %message.payload.iter().take(24).map(|byte| format!("{byte:02x}")).collect::<String>(),
+        "received initial Bedrock message"
+    );
     if message.channel != Channel::Reliable {
+        tracing::warn!(channel = ?message.channel, "initial Bedrock message arrived on the wrong channel");
         send_disconnect(
             connection,
             ProtocolVersion::V1_26_60,
@@ -331,7 +338,8 @@ async fn run_login_exchange(
 
     let batch = match BedrockBatch::decode(&message.payload) {
         Ok(batch) => batch,
-        Err(_) => {
+        Err(error) => {
+            tracing::warn!(%error, payload_len = message.payload.len(), "failed to decode initial Bedrock batch");
             send_disconnect(
                 connection,
                 ProtocolVersion::V1_26_60,
@@ -343,7 +351,10 @@ async fn run_login_exchange(
             return Ok(());
         }
     };
+    let packet_ids = batch.packets().iter().map(|packet| packet.id).collect::<Vec<_>>();
+    tracing::debug!(?packet_ids, "decoded initial Bedrock packet batch");
     if batch.packets().len() != 1 || batch.packets()[0].id != 193 {
+        tracing::warn!(?packet_ids, "unexpected first Bedrock packet batch");
         send_disconnect(
             connection,
             ProtocolVersion::V1_26_60,
@@ -361,7 +372,8 @@ async fn run_login_exchange(
         &mut reader,
     ) {
         Ok(request) => request,
-        Err(_) => {
+        Err(error) => {
+            tracing::warn!(%error, "failed to decode RequestNetworkSettings packet");
             send_disconnect(
                 connection,
                 ProtocolVersion::V1_26_60,
