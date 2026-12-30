@@ -17,6 +17,7 @@ serde_json = "1"
 thiserror = "2"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "sync", "time"] }
 tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [dev-dependencies]
 mcbrs-nethernet = { git = "https://github.com/MCB-RS/MCBRS-NetherNet", rev = "095e56d3d725e465a5ce9a489140a146f5258d58" }
