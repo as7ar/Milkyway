@@ -1630,6 +1630,13 @@ async fn receive_packet(
             }
         };
 
+        let packet_ids = batch.packets().iter().map(|packet| packet.id).collect::<Vec<_>>();
+        tracing::debug!(
+            expected_packet_id = expected_id,
+            ?packet_ids,
+            "received packet batch during resource pack negotiation"
+        );
+
         let mut expected_packet = None;
         for packet in batch.packets() {
             if packet.id == expected_id && expected_packet.is_none() {
@@ -1637,6 +1644,12 @@ async fn receive_packet(
                 continue;
             }
 
+            tracing::warn!(
+                expected_packet_id = expected_id,
+                received_packet_id = packet.id,
+                ?packet_ids,
+                "unexpected packet during resource pack negotiation"
+            );
             send_disconnect(
                 connection,
                 version,
