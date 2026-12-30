@@ -191,8 +191,8 @@ mod tests {
     fn loading_screen_uses_protocol_enum_values_one_and_two() {
         let version = ProtocolVersion::V1_26_70;
         for (loading_screen_type, expected) in [
-            (ServerboundLoadingScreenType::StartLoadingScreen, vec![1, 0]),
-            (ServerboundLoadingScreenType::EndLoadingScreen, vec![2, 0]),
+            (ServerboundLoadingScreenType::StartLoadingScreen, vec![2, 0]),
+            (ServerboundLoadingScreenType::EndLoadingScreen, vec![4, 0]),
         ] {
             let packet = ServerboundLoadingScreenPacket {
                 loading_screen_type,
