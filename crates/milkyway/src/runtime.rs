@@ -1538,14 +1538,6 @@ fn authenticate_login(
     client_jwt
         .validate_time(60)
         .map_err(|_| "Client-data JWT is expired or not active yet.")?;
-    if client_jwt
-        .numeric_date("exp")
-        .map_err(|_| "Client-data JWT has an invalid expiration.")?
-        .is_none()
-    {
-        return Err("Client-data JWT is missing its expiration.");
-    }
-
     Ok(AuthenticatedLogin { xuid, display_name })
 }
 
@@ -1865,6 +1857,26 @@ mod tests {
         let authenticated = authenticate_login(&login, Some(&identity), Some(&verifier)).unwrap();
         assert_eq!(authenticated.xuid, "2535400000000042");
         assert_eq!(authenticated.display_name.as_deref(), Some("MilkyWayTest"));
+    }
+
+    #[test]
+    fn authenticates_client_data_jwt_without_expiration() {
+        let (mut login, identity, verifier) = authenticated_login_fixture();
+        let client_key = SigningKey::generate();
+        let client_claims = serde_json::json!({
+            "ClientRandomId": 42,
+            "ServerAddress": "127.0.0.1:19132"
+        });
+        login.tokens.client = sign_jwt(
+            &client_key,
+            &client_claims,
+        );
+        let identity = ClientIdentity {
+            public_key: client_key.verifying_key(),
+            ..identity
+        };
+
+        assert!(authenticate_login(&login, Some(&identity), Some(&verifier)).is_ok());
     }
 
     #[test]
