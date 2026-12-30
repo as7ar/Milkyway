@@ -2475,6 +2475,11 @@ mod tests {
             PlayStatus::PlayerSpawn
         );
 
+        let cache_status = encode_packet(
+            &ClientCacheBlobStatusPacket::default(),
+            version,
+        )
+        .unwrap();
         let initialized = encode_packet(
             &SetLocalPlayerAsInitializedPacket {
                 runtime_entity_id: 1,
@@ -2482,11 +2487,6 @@ mod tests {
             version,
         )
         .unwrap();
-        client
-            .send(&compression.encode(&initialized).unwrap())
-            .await
-            .unwrap();
-
         let loading_screen_end = encode_packet(
             &ServerboundLoadingScreenPacket {
                 loading_screen_type: ServerboundLoadingScreenType::EndLoadingScreen,
@@ -2495,8 +2495,15 @@ mod tests {
             version,
         )
         .unwrap();
+        let completion_batch = BedrockBatch::from_packets(vec![
+            BedrockBatch::decode(&cache_status).unwrap().packets()[0].clone(),
+            BedrockBatch::decode(&initialized).unwrap().packets()[0].clone(),
+            BedrockBatch::decode(&loading_screen_end).unwrap().packets()[0].clone(),
+        ])
+        .encode()
+        .unwrap();
         client
-            .send(&compression.encode(&loading_screen_end).unwrap())
+            .send(&compression.encode(&completion_batch).unwrap())
             .await
             .unwrap();
 
