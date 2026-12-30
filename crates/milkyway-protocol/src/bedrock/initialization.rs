@@ -147,7 +147,6 @@ impl BedrockPacketCodec for ServerboundLoadingScreenPacket {
     }
 }
 
-/// Client report for a server packet that could not be processed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PacketViolationWarningPacket {
     pub violation_type: i32,

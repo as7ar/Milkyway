@@ -7,7 +7,6 @@ pub const TEXT_TYPE_CHAT: u8 = 1;
 const CATEGORY_MESSAGE_ONLY: u8 = 0;
 const CATEGORY_AUTHORED: u8 = 1;
 
-/// Chat and system message packet; translated text variants are not supported.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TextPacket {
     pub text_type: u8,
@@ -17,7 +16,6 @@ pub struct TextPacket {
 }
 
 impl TextPacket {
-    /// Builds an unattributed server message.
     pub fn raw(message: impl Into<String>) -> Self {
         Self {
             text_type: TEXT_TYPE_RAW,

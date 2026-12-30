@@ -5,14 +5,12 @@ use tokio::sync::mpsc;
 
 const OUTBOX_CAPACITY: usize = 64;
 
-/// Bounded per-player message queues shared by sessions and plugins.
 #[derive(Debug, Clone, Default)]
 pub struct ChatHub {
     outboxes: Arc<Mutex<HashMap<String, mpsc::Sender<String>>>>,
 }
 
 impl ChatHub {
-    /// Registers a player and returns the queue its session must drain.
     pub fn join(&self, xuid: &str) -> mpsc::Receiver<String> {
         let (sender, receiver) = mpsc::channel(OUTBOX_CAPACITY);
         self.outboxes
@@ -22,7 +20,6 @@ impl ChatHub {
         receiver
     }
 
-    /// Removes a player's queue.
     pub fn leave(&self, xuid: &str) {
         self.outboxes
             .lock()
@@ -30,7 +27,6 @@ impl ChatHub {
             .remove(xuid);
     }
 
-    /// Queues a message for one player, or for everyone when `target` is `None`.
     pub fn deliver(&self, target: Option<&str>, message: &str) {
         if message.is_empty() {
             return;

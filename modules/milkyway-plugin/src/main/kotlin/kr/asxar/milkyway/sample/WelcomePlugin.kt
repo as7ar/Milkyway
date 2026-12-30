@@ -6,7 +6,6 @@ import kr.asxar.milkyway.PlayerJoinEvent
 import kr.asxar.milkyway.Server
 import kr.asxar.milkyway.on
 
-/** Sample plugin that greets players and answers `!online`. */
 class WelcomePlugin : MilkyWayPlugin {
     override fun onEnable(server: Server) {
         server.on<PlayerJoinEvent> { event ->

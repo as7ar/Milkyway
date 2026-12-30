@@ -10,12 +10,10 @@ use tokio::sync::{mpsc, oneshot};
 const HOST_CLASS: &str = "kr/asxar/milkyway/runtime/PluginHost";
 const COMMAND_CAPACITY: usize = 1024;
 
-/// Receives messages sent by plugins; `None` as the target means every player.
 pub type MessageSink = Box<dyn Fn(Option<String>, String) + Send + Sync>;
 
 static SINK: OnceLock<MessageSink> = OnceLock::new();
 
-/// Failure to start the JVM plugin host.
 #[derive(Debug, thiserror::Error)]
 pub enum PluginHostError {
     #[error("plugin runtime directory has no jar files: {0}")]
@@ -33,14 +31,12 @@ enum Command {
     Shutdown,
 }
 
-/// Handle to the thread that owns the JVM and runs every plugin callback.
 pub struct PluginHost {
     commands: mpsc::Sender<Command>,
     thread: Option<JoinHandle<()>>,
 }
 
 impl PluginHost {
-    /// Starts the JVM from the runtime jars and enables the plugins found in `plugins`.
     pub fn start(runtime: &Path, plugins: &Path, sink: MessageSink) -> Result<Self, PluginHostError> {
         let classpath = classpath(runtime)?;
         SINK.set(sink).map_err(|_| PluginHostError::AlreadyRunning)?;
@@ -60,17 +56,14 @@ impl PluginHost {
         })
     }
 
-    /// Notifies plugins that a player entered the world.
     pub async fn join(&self, xuid: &str, name: &str) {
         let _ = self.commands.send(Command::Join(xuid.to_owned(), name.to_owned())).await;
     }
 
-    /// Notifies plugins that a player left.
     pub async fn quit(&self, xuid: &str) {
         let _ = self.commands.send(Command::Quit(xuid.to_owned())).await;
     }
 
-    /// Returns the message to broadcast, or `None` when a plugin cancelled it.
     pub async fn chat(&self, xuid: &str, message: &str) -> Option<String> {
         let (reply, response) = oneshot::channel();
         self.commands

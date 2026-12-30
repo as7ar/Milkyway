@@ -13,7 +13,6 @@ import kr.asxar.milkyway.PlayerJoinEvent
 import kr.asxar.milkyway.PlayerQuitEvent
 import kr.asxar.milkyway.Server
 
-/** JVM side of the plugin bridge, invoked by the native server from a single thread. */
 object PluginHost : Server {
     private class Listener(val type: Class<out Event>, val handler: Consumer<Event>)
 

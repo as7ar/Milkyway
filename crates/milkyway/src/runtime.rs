@@ -69,7 +69,6 @@ pub enum ServerError {
     MissingRegistryData(u32),
 }
 
-/// Locations of the JVM plugin runtime jars and of the plugin jars.
 #[derive(Debug, Clone)]
 pub struct PluginConfig {
     pub runtime_directory: std::path::PathBuf,
@@ -985,7 +984,6 @@ async fn run_login_exchange(
 
 const PLAYER_CHUNK_VIEW_RADIUS: i32 = 2;
 const MAX_CHAT_CHARACTERS: usize = 512;
-/// Offset between a player's feet and the position carried by Bedrock movement packets.
 const PLAYER_EYE_HEIGHT: f32 = 1.62;
 
 async fn receive_initial_world_requests(
@@ -1547,7 +1545,6 @@ async fn run_play_session(
     }
 }
 
-/// Logs which server packet the client failed to process and why.
 fn log_violation_warning(version: ProtocolVersion, payload: &[u8]) {
     let mut reader = Reader::new(payload);
     let Ok(warning) = PacketViolationWarningPacket::decode_payload(version, &mut reader) else {

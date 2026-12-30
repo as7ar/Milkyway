@@ -46,9 +46,7 @@ pub enum GameWorldError {
     InvalidChunkRadius,
 }
 
-/// FNV-1a hash of the `minecraft:air` block state, used as its network ID.
 const AIR_NETWORK_HASH: u32 = 3_690_217_760;
-/// FNV-1a hash of the `minecraft:stone` block state, used as its network ID.
 const STONE_NETWORK_HASH: u32 = 2_150_698_529;
 
 #[derive(Debug)]
