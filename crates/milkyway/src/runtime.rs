@@ -1231,7 +1231,7 @@ async fn receive_bootstrap_batch(
         packets.push(packet.clone());
     }
 
-    Ok(Some(BedrockBatch::from_packets(packets)?))
+    Ok(Some(BedrockBatch::from_packets(packets)))
 }
 
 async fn send_chunk_publisher_update(
