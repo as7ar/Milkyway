@@ -12,6 +12,7 @@ struct Arguments {
     public_ips: Vec<IpAddr>,
     identity_path: PathBuf,
     allow_unauthenticated: bool,
+    include_loopback_candidates: bool,
 }
 
 fn parse_arguments(args: impl IntoIterator<Item = String>) -> Result<Option<Arguments>, String> {
@@ -22,6 +23,7 @@ fn parse_arguments(args: impl IntoIterator<Item = String>) -> Result<Option<Argu
     let mut public_ips = Vec::new();
     let mut identity_path = PathBuf::from("data/nethernet/server_identity_key.pem");
     let mut allow_unauthenticated = false;
+    let mut include_loopback_candidates = false;
     let mut args = args.into_iter();
 
     while let Some(argument) = args.next() {
@@ -62,6 +64,7 @@ fn parse_arguments(args: impl IntoIterator<Item = String>) -> Result<Option<Argu
                 );
             }
             "--allow-unauthenticated" => allow_unauthenticated = true,
+            "--include-loopback-candidates" => include_loopback_candidates = true,
             _ => return Err(format!("unknown argument: {argument}")),
         }
     }
@@ -74,6 +77,7 @@ fn parse_arguments(args: impl IntoIterator<Item = String>) -> Result<Option<Argu
         public_ips,
         identity_path,
         allow_unauthenticated,
+        include_loopback_candidates,
     }))
 }
 
@@ -92,6 +96,8 @@ Options:
                      [default: data/nethernet/server_identity_key.pem]
   --allow-unauthenticated
                      Disable transport identity verification (local testing only)
+  --include-loopback-candidates
+                     Advertise loopback ICE candidates (same-PC testing only)
   -h, --help         Print this help"
     );
 }
@@ -138,6 +144,7 @@ async fn main() -> ExitCode {
     );
     config.network.transport.udp_bind_addrs = vec![arguments.udp_bind_address];
     config.network.transport.public_ips = arguments.public_ips;
+    config.network.transport.include_loopback_candidates = arguments.include_loopback_candidates;
     let server = match ServerRuntime::bind(config).await {
         Ok(server) => server,
         Err(error) => {
@@ -183,6 +190,7 @@ mod tests {
             PathBuf::from("data/nethernet/server_identity_key.pem")
         );
         assert!(!arguments.allow_unauthenticated);
+        assert!(!arguments.include_loopback_candidates);
     }
 
     #[test]
@@ -209,6 +217,7 @@ mod tests {
             "--identity".to_owned(),
             "test/server.pem".to_owned(),
             "--allow-unauthenticated".to_owned(),
+            "--include-loopback-candidates".to_owned(),
         ])
         .unwrap()
         .unwrap();
@@ -218,6 +227,7 @@ mod tests {
         assert_eq!(arguments.public_ips, vec!["203.0.113.10".parse::<IpAddr>().unwrap()]);
         assert_eq!(arguments.identity_path, PathBuf::from("test/server.pem"));
         assert!(arguments.allow_unauthenticated);
+        assert!(arguments.include_loopback_candidates);
     }
 
     #[test]
