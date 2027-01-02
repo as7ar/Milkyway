@@ -336,7 +336,6 @@ impl GameWorld {
             },
             sub_chunk_count: encoded.sub_chunk_count,
             serialized_chunk_data: encoded.data,
-            client_biome_update: true,
             ..LevelChunkPacket::default()
         })
     }
@@ -835,7 +834,7 @@ mod tests {
         assert_eq!(packet.chunk_z, 0);
         assert_eq!(packet.dimension, 0);
         assert_eq!(packet.sub_chunk_count, 8);
-        assert!(packet.client_biome_update);
+        assert!(!packet.client_biome_update);
         assert!(!packet.serialized_chunk_data.is_empty());
     }
 
