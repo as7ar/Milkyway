@@ -1574,6 +1574,9 @@ async fn run_play_session(
                     if let Some(item_use) = &input.item_use {
                         use_item(connection, config, xuid, item_use, compression).await?;
                     }
+                    if let Some(request) = &input.item_stack_request {
+                        answer_item_request(connection, config, xuid, request, compression).await?;
+                    }
                     if !input.block_actions.is_empty() {
                         let updates = config
                             .game_world
@@ -1586,9 +1589,6 @@ async fn run_play_session(
                             }
                             publish_block_break(&config.chat, xuid, update);
                         }
-                    }
-                    if let Some(request) = &input.item_stack_request {
-                        answer_item_request(connection, config, xuid, request, compression).await?;
                     }
 
                     let center = ChunkStreamState::center(movement.position);
@@ -1767,7 +1767,7 @@ async fn answer_item_request(
     let response = encode_item_stack_response(request.id, changes.as_deref())?;
     send_raw_packet(connection, ITEM_STACK_RESPONSE_PACKET_ID, response, compression).await?;
     if changes.is_none() {
-        tracing::debug!(request_id = request.id, "rejected item stack request");
+        tracing::debug!(request_id = request.id, actions = ?request.actions, "rejected item stack request");
         send_inventory(connection, config, xuid, compression).await?;
     }
     Ok(())
@@ -2931,12 +2931,14 @@ mod tests {
         ];
         steps.extend((40..=160).step_by(20).map(|tick| (tick, None, Vec::new())));
         steps.push((171, Some(PLAYER_ACTION_PREDICT_DESTROY_BLOCK), vec![
+            ITEM_STACK_RESPONSE_PACKET_ID,
             INVENTORY_SLOT_PACKET_ID,
             LEVEL_EVENT_PACKET_ID,
             UPDATE_BLOCK_PACKET_ID,
             LEVEL_EVENT_PACKET_ID,
         ]));
         for (tick, action, expected_ids) in steps {
+            let mines_with_empty_hand = expected_ids.first() == Some(&ITEM_STACK_RESPONSE_PACKET_ID);
             let input = PlayerAuthInputPacket {
                 rotation: PlayerAuthVec2::new(0.0, 0.0),
                 position: PlayerAuthVec3::new(0.5, 64.0 + PLAYER_EYE_HEIGHT, 0.5),
@@ -2959,13 +2961,30 @@ mod tests {
                 camera_orientation: PlayerAuthVec3::new(0.0, 0.0, 1.0),
                 raw_move_vector: PlayerAuthVec2::new(0.0, 0.0),
             };
-            let input = encode_packet(&input, version).unwrap();
+            let mut writer = Writer::default();
+            input.encode_payload(version, &mut writer).unwrap();
+            let mut payload = writer.into_inner();
+            if mines_with_empty_hand {
+                let request = payload.len() - 38;
+                assert_eq!(payload[request..request + 3], [0, 1, 1]);
+                payload.splice(request..=request, [1, 1, 1, 9, 11, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+                assert_eq!(payload[32..34], [1, 70]);
+                payload.splice(32..34, [2, 70, 72]);
+            }
+            let input = BedrockBatch::from_packets(vec![
+                BedrockPacket::new(PlayerAuthInputPacket::ID as u16, payload).unwrap(),
+            ])
+            .encode()
+            .unwrap();
             client.send(&compression.encode(&input).unwrap()).await.unwrap();
             for expected_id in expected_ids {
                 let message = timeout(Duration::from_secs(5), client.recv()).await.unwrap().unwrap();
                 let batch =
                     BedrockBatch::decode(&compression.decode(&message.payload).unwrap()).unwrap();
                 assert_eq!(batch.packets()[0].id, expected_id);
+                if expected_id == ITEM_STACK_RESPONSE_PACKET_ID {
+                    assert_eq!(batch.packets()[0].payload[1], 0);
+                }
             }
         }
 
