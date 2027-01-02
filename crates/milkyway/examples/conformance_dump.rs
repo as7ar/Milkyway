@@ -53,6 +53,11 @@ async fn main() {
             u32::from(UPDATE_BLOCK_PACKET_ID),
             &encode_update_block([-1, 64, 2], 3_690_217_760).unwrap(),
         );
+        print_line(
+            version,
+            u32::from(LEVEL_EVENT_PACKET_ID),
+            &encode_level_event(LEVEL_EVENT_START_CRACKING, [-1, 64, 2], 436).unwrap(),
+        );
         emit(version, &TextPacket {
             text_type: TEXT_TYPE_CHAT,
             source_name: "ASTAR".to_owned(),

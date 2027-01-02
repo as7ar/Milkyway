@@ -26,8 +26,10 @@ pub use binary::{
 };
 pub use chunks::{LevelChunkPacket, MAX_LEVEL_CHUNK_DATA_SIZE, MAX_LEVEL_CHUNK_SUB_CHUNKS};
 pub use commands::{
-    encode_available_commands, encode_update_block, AVAILABLE_COMMANDS_PACKET_ID,
-    COMMAND_REQUEST_PACKET_ID, UPDATE_BLOCK_PACKET_ID,
+    encode_available_commands, encode_level_event, encode_update_block,
+    AVAILABLE_COMMANDS_PACKET_ID, COMMAND_REQUEST_PACKET_ID, LEVEL_EVENT_BLOCK_DESTROYED,
+    LEVEL_EVENT_PACKET_ID, LEVEL_EVENT_START_CRACKING, LEVEL_EVENT_STOP_CRACKING,
+    UPDATE_BLOCK_PACKET_ID,
 };
 pub use compression::{BatchCompression, CompressionError, CompressionMode};
 pub use packet::{
@@ -39,7 +41,12 @@ pub use packet::{
 };
 pub use correct_player_move_prediction::CorrectPlayerMovePredictionPacket;
 pub use network_chunk_publisher_update::{NetworkChunkPublisherUpdatePacket, MAX_CHUNK_PUBLISHER_RADIUS, MAX_SAVED_CHUNKS};
-pub use player_auth_input::{PlayerAuthInputPacket, PlayerAuthVec2, PlayerAuthVec3, MAX_PLAYER_AUTH_INPUT_FLAGS};
+pub use player_auth_input::{
+    PlayerAuthInputPacket, PlayerAuthVec2, PlayerAuthVec3, PlayerBlockAction,
+    MAX_PLAYER_AUTH_INPUT_FLAGS, MAX_PLAYER_BLOCK_ACTIONS, PLAYER_ACTION_ABORT_BREAK,
+    PLAYER_ACTION_CONTINUE_DESTROY_BLOCK, PLAYER_ACTION_PREDICT_DESTROY_BLOCK,
+    PLAYER_ACTION_START_BREAK, PLAYER_ACTION_STOP_BREAK,
+};
 pub use packets::{
     ClientToServerHandshakePacket, DisconnectMessages, DisconnectPacket, LoginAuthenticationType,
     LoginIdentityEnvelope, LoginPacket, LoginTokens, NetworkSettingsPacket,

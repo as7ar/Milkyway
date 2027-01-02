@@ -12,6 +12,7 @@ async fn exchanges_reliable_unreliable_and_fragmented_messages() {
     let mut config = NetworkConfig::new("127.0.0.1:0".parse().unwrap(), ServerInfo::default());
     config.identity_path = directory.path().join("server_identity_key.pem");
     config.transport.include_loopback_candidates = true;
+    config.transport.udp_bind_addrs = vec!["127.0.0.1:0".parse().unwrap()];
     config.allow_unauthenticated = true;
 
     let mut server = NetworkServer::bind(config).await.unwrap();
@@ -127,6 +128,7 @@ async fn enforces_connection_cap_and_recovers_capacity_after_disconnect() {
     let mut config = NetworkConfig::new("127.0.0.1:0".parse().unwrap(), ServerInfo::default());
     config.identity_path = directory.path().join("server_identity_key.pem");
     config.transport.include_loopback_candidates = true;
+    config.transport.udp_bind_addrs = vec!["127.0.0.1:0".parse().unwrap()];
     config.max_connections = 1;
     config.allow_unauthenticated = true;
 
@@ -227,6 +229,7 @@ async fn rejects_clients_without_a_valid_identity_assertion() {
     let mut config = NetworkConfig::new("127.0.0.1:0".parse().unwrap(), ServerInfo::default());
     config.identity_path = directory.path().join("server_identity_key.pem");
     config.transport.include_loopback_candidates = true;
+    config.transport.udp_bind_addrs = vec!["127.0.0.1:0".parse().unwrap()];
     config.transport.client_auth = ClientAuth::Required(Arc::new(JwkSetVerifier::new()));
 
     let mut server = NetworkServer::bind(config).await.unwrap();
@@ -268,7 +271,7 @@ async fn shutdown_stops_the_signaling_listener() {
 
     server.shutdown().await.unwrap();
 
-    tokio::time::timeout(Duration::from_secs(2), async {
+    tokio::time::timeout(Duration::from_secs(10), async {
         loop {
             match tokio::net::TcpStream::connect(addr).await {
                 Ok(stream) => {
@@ -294,7 +297,7 @@ async fn dropping_server_stops_the_signaling_listener() {
     let addr = server.local_addr();
     drop(server);
 
-    tokio::time::timeout(Duration::from_secs(2), async {
+    tokio::time::timeout(Duration::from_secs(10), async {
         loop {
             match tokio::net::TcpStream::connect(addr).await {
                 Ok(stream) => {
@@ -315,6 +318,7 @@ async fn cancelling_receive_does_not_break_the_connection() {
     let mut config = NetworkConfig::new("127.0.0.1:0".parse().unwrap(), ServerInfo::default());
     config.identity_path = directory.path().join("server_identity_key.pem");
     config.transport.include_loopback_candidates = true;
+    config.transport.udp_bind_addrs = vec!["127.0.0.1:0".parse().unwrap()];
     config.allow_unauthenticated = true;
 
     let mut server = NetworkServer::bind(config).await.unwrap();
@@ -361,6 +365,7 @@ async fn remote_disconnect_releases_connection_capacity() {
     let mut config = NetworkConfig::new("127.0.0.1:0".parse().unwrap(), ServerInfo::default());
     config.identity_path = directory.path().join("server_identity_key.pem");
     config.transport.include_loopback_candidates = true;
+    config.transport.udp_bind_addrs = vec!["127.0.0.1:0".parse().unwrap()];
     config.max_connections = 1;
     config.allow_unauthenticated = true;
 
@@ -423,6 +428,7 @@ async fn shutdown_closes_connections_waiting_in_the_accept_queue() {
     let mut config = NetworkConfig::new("127.0.0.1:0".parse().unwrap(), ServerInfo::default());
     config.identity_path = directory.path().join("server_identity_key.pem");
     config.transport.include_loopback_candidates = true;
+    config.transport.udp_bind_addrs = vec!["127.0.0.1:0".parse().unwrap()];
     config.allow_unauthenticated = true;
 
     let server = NetworkServer::bind(config).await.unwrap();

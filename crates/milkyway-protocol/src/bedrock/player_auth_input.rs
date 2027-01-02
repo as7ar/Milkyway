@@ -3,6 +3,23 @@ use super::packet::BedrockPacketCodec;
 use super::version::ProtocolVersion;
 
 pub const MAX_PLAYER_AUTH_INPUT_FLAGS: usize = 66;
+pub const MAX_PLAYER_BLOCK_ACTIONS: usize = 100;
+pub const PLAYER_ACTION_START_BREAK: i32 = 0;
+pub const PLAYER_ACTION_ABORT_BREAK: i32 = 1;
+pub const PLAYER_ACTION_STOP_BREAK: i32 = 2;
+pub const PLAYER_ACTION_PREDICT_DESTROY_BLOCK: i32 = 26;
+pub const PLAYER_ACTION_CONTINUE_DESTROY_BLOCK: i32 = 27;
+const ITEM_USE_FLAG: i32 = 34;
+const BLOCK_ACTIONS_FLAG: i32 = 35;
+const ITEM_STACK_REQUEST_FLAG: i32 = 36;
+const VEHICLE_FLAG: i32 = 45;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlayerBlockAction {
+    pub action: i32,
+    pub position: [i32; 3],
+    pub face: i32,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PlayerAuthVec2 {
@@ -56,6 +73,7 @@ pub struct PlayerAuthInputPacket {
     pub interact_rotation: PlayerAuthVec2,
     pub client_tick: u64,
     pub position_delta: PlayerAuthVec3,
+    pub block_actions: Vec<PlayerBlockAction>,
     pub analog_move_vector: PlayerAuthVec2,
     pub camera_orientation: PlayerAuthVec3,
     pub raw_move_vector: PlayerAuthVec2,
@@ -106,56 +124,47 @@ impl PlayerAuthInputPacket {
     }
 
     fn reject_unsupported_optional_fields(&self) -> Result<()> {
-        if self.has_input_flag(34) {
+        if self.has_input_flag(ITEM_USE_FLAG) {
             return Err(CodecError::UnsupportedPacketFeature("item use transaction in PlayerAuthInput"));
         }
-        if self.has_input_flag(35) {
-            return Err(CodecError::UnsupportedPacketFeature("player block actions in PlayerAuthInput"));
+        if self.has_input_flag(BLOCK_ACTIONS_FLAG) == self.block_actions.is_empty() {
+            return Err(CodecError::InvalidPacketFields(
+                "PlayerAuthInput block actions do not match input flags",
+            ));
         }
-        if self.has_input_flag(36) {
+        if self.has_input_flag(ITEM_STACK_REQUEST_FLAG) {
             return Err(CodecError::UnsupportedPacketFeature("item stack request in PlayerAuthInput"));
         }
-        if self.has_input_flag(45) {
+        if self.has_input_flag(VEHICLE_FLAG) {
             return Err(CodecError::UnsupportedPacketFeature("client-predicted vehicle in PlayerAuthInput"));
         }
         Ok(())
     }
 
-    fn validate_optional_presence(
-        &self,
-        item_use_transaction: bool,
-        item_stack_request: bool,
-        block_actions: bool,
-        vehicle_rotation: bool,
-        predicted_vehicle: bool,
-    ) -> Result<()> {
-        let expected_item_use = self.has_input_flag(34);
-        let expected_block_actions = self.has_input_flag(35);
-        let expected_item_stack_request = self.has_input_flag(36);
-        let expected_vehicle = self.has_input_flag(45);
-
-        if item_use_transaction != expected_item_use
-            || item_stack_request != expected_item_stack_request
-            || block_actions != expected_block_actions
-            || vehicle_rotation != expected_vehicle
-            || predicted_vehicle != expected_vehicle
-        {
+    fn read_presence(&self, reader: &mut Reader<'_>, flag: i32) -> Result<bool> {
+        let present = reader.read_bool()?;
+        if present != self.has_input_flag(flag) {
             return Err(CodecError::InvalidPacketFields(
                 "PlayerAuthInput optional field presence does not match input flags",
             ));
         }
+        Ok(present)
+    }
 
-        if item_use_transaction {
+    fn read_optional_fields(&mut self, reader: &mut Reader<'_>) -> Result<()> {
+        if self.read_presence(reader, ITEM_USE_FLAG)? {
             return Err(CodecError::UnsupportedPacketFeature("item use transaction in PlayerAuthInput"));
         }
-        if item_stack_request {
+        if self.read_presence(reader, ITEM_STACK_REQUEST_FLAG)? {
             return Err(CodecError::UnsupportedPacketFeature("item stack request in PlayerAuthInput"));
         }
-        if block_actions {
-            return Err(CodecError::UnsupportedPacketFeature("player block actions in PlayerAuthInput"));
+        if self.read_presence(reader, BLOCK_ACTIONS_FLAG)? {
+            self.block_actions = read_block_actions(reader)?;
         }
-        if vehicle_rotation || predicted_vehicle {
-            return Err(CodecError::UnsupportedPacketFeature("client-predicted vehicle in PlayerAuthInput"));
+        for _ in 0..2 {
+            if self.read_presence(reader, VEHICLE_FLAG)? {
+                return Err(CodecError::UnsupportedPacketFeature("client-predicted vehicle in PlayerAuthInput"));
+            }
         }
         Ok(())
     }
@@ -212,7 +221,10 @@ impl BedrockPacketCodec for PlayerAuthInputPacket {
         write_vec3(writer, self.position_delta)?;
         writer.write_bool(false)?;
         writer.write_bool(false)?;
-        writer.write_bool(false)?;
+        writer.write_bool(!self.block_actions.is_empty())?;
+        if !self.block_actions.is_empty() {
+            write_block_actions(writer, &self.block_actions)?;
+        }
         writer.write_bool(false)?;
         writer.write_bool(false)?;
         write_vec2(writer, self.analog_move_vector)?;
@@ -246,13 +258,8 @@ impl BedrockPacketCodec for PlayerAuthInputPacket {
         let interact_rotation = read_vec2(reader)?;
         let client_tick = reader.read_var_u64()?;
         let position_delta = read_vec3(reader)?;
-        let item_use_transaction = reader.read_bool()?;
-        let item_stack_request = reader.read_bool()?;
-        let block_actions = reader.read_bool()?;
-        let vehicle_rotation = reader.read_bool()?;
-        let predicted_vehicle = reader.read_bool()?;
 
-        let packet = Self {
+        let mut packet = Self {
             rotation,
             position,
             move_vector,
@@ -264,17 +271,12 @@ impl BedrockPacketCodec for PlayerAuthInputPacket {
             interact_rotation,
             client_tick,
             position_delta,
+            block_actions: Vec::new(),
             analog_move_vector: PlayerAuthVec2::new(0.0, 0.0),
             camera_orientation: PlayerAuthVec3::new(0.0, 0.0, 0.0),
             raw_move_vector: PlayerAuthVec2::new(0.0, 0.0),
         };
-        packet.validate_optional_presence(
-            item_use_transaction,
-            item_stack_request,
-            block_actions,
-            vehicle_rotation,
-            predicted_vehicle,
-        )?;
+        packet.read_optional_fields(reader)?;
 
         let packet = Self {
             analog_move_vector: read_vec2(reader)?,
@@ -285,6 +287,43 @@ impl BedrockPacketCodec for PlayerAuthInputPacket {
         packet.validate_values(version)?;
         Ok(packet)
     }
+}
+
+fn read_block_actions(reader: &mut Reader<'_>) -> Result<Vec<PlayerBlockAction>> {
+    let count = usize::try_from(reader.read_var_u32()?).map_err(|_| CodecError::LengthOverflow)?;
+    if count > MAX_PLAYER_BLOCK_ACTIONS {
+        return Err(CodecError::LengthLimitExceeded {
+            length: count,
+            limit: MAX_PLAYER_BLOCK_ACTIONS,
+        });
+    }
+    let mut actions = Vec::with_capacity(count);
+    for _ in 0..count {
+        actions.push(PlayerBlockAction {
+            action: reader.read_var_i32()?,
+            position: [reader.read_var_i32()?, reader.read_var_i32()?, reader.read_var_i32()?],
+            face: reader.read_var_i32()?,
+        });
+    }
+    Ok(actions)
+}
+
+fn write_block_actions(writer: &mut Writer, actions: &[PlayerBlockAction]) -> Result<()> {
+    if actions.len() > MAX_PLAYER_BLOCK_ACTIONS {
+        return Err(CodecError::LengthLimitExceeded {
+            length: actions.len(),
+            limit: MAX_PLAYER_BLOCK_ACTIONS,
+        });
+    }
+    writer.write_var_u32(actions.len() as u32)?;
+    for action in actions {
+        writer.write_var_i32(action.action)?;
+        for value in action.position {
+            writer.write_var_i32(value)?;
+        }
+        writer.write_var_i32(action.face)?;
+    }
+    Ok(())
 }
 
 fn read_vec2(reader: &mut Reader<'_>) -> Result<PlayerAuthVec2> {
@@ -327,6 +366,7 @@ mod tests {
             interact_rotation: PlayerAuthVec2::new(12.0, 90.0),
             client_tick: 123456,
             position_delta: PlayerAuthVec3::new(0.0, 0.0, 0.1),
+            block_actions: Vec::new(),
             analog_move_vector: PlayerAuthVec2::new(0.0, 1.0),
             camera_orientation: PlayerAuthVec3::new(0.0, 0.0, 1.0),
             raw_move_vector: PlayerAuthVec2::new(0.0, 1.0),
@@ -347,8 +387,8 @@ mod tests {
     }
 
     #[test]
-    fn rejects_optional_item_block_and_vehicle_payloads_until_their_codecs_exist() {
-        for flag in [34, 35, 36, 45] {
+    fn rejects_optional_item_and_vehicle_payloads_until_their_codecs_exist() {
+        for flag in [34, 36, 45] {
             let mut value = packet();
             value.input_flags.push(flag);
             let mut writer = Writer::default();
@@ -359,21 +399,55 @@ mod tests {
         }
     }
 
+    fn breaking_packet() -> PlayerAuthInputPacket {
+        let mut value = packet();
+        value.input_flags.push(BLOCK_ACTIONS_FLAG);
+        value.block_actions = vec![
+            PlayerBlockAction { action: PLAYER_ACTION_PREDICT_DESTROY_BLOCK, position: [-1, 63, 200], face: 1 },
+            PlayerBlockAction { action: PLAYER_ACTION_CONTINUE_DESTROY_BLOCK, position: [-1, 62, 200], face: 1 },
+        ];
+        value
+    }
+
     #[test]
-    fn validates_optional_presence_markers_against_input_flags() {
-        let value = packet();
-        assert!(value
-            .validate_optional_presence(false, false, false, false, false)
-            .is_ok());
+    fn round_trips_block_actions_for_both_protocol_versions() {
+        for version in [ProtocolVersion::V1_26_60, ProtocolVersion::V1_26_70] {
+            let original = breaking_packet();
+            let mut writer = Writer::default();
+            original.encode_payload(version, &mut writer).unwrap();
+            assert_eq!(PlayerAuthInputPacket::decode(version, writer.as_slice()).unwrap(), original);
+        }
+    }
+
+    #[test]
+    fn rejects_mismatched_truncated_and_excessive_block_actions() {
+        let mut value = packet();
+        value.input_flags.push(BLOCK_ACTIONS_FLAG);
+        let mut writer = Writer::default();
         assert!(matches!(
-            value.validate_optional_presence(true, false, false, false, false),
+            value.encode_payload(ProtocolVersion::V1_26_70, &mut writer),
             Err(CodecError::InvalidPacketFields(_))
         ));
 
-        let mut value = packet();
-        value.input_flags.push(34);
         assert!(matches!(
-            value.validate_optional_presence(true, false, false, false, false),
+            packet().read_optional_fields(&mut Reader::new(&[0, 0, 1, 0])),
+            Err(CodecError::InvalidPacketFields(_))
+        ));
+        let mut value = breaking_packet();
+        assert!(matches!(
+            value.read_optional_fields(&mut Reader::new(&[0, 0, 0])),
+            Err(CodecError::InvalidPacketFields(_))
+        ));
+        assert!(matches!(
+            value.read_optional_fields(&mut Reader::new(&[0, 0, 1, 101])),
+            Err(CodecError::LengthLimitExceeded { .. })
+        ));
+        assert!(value.read_optional_fields(&mut Reader::new(&[0, 0, 1, 1, 0])).is_err());
+
+        let mut value = packet();
+        value.input_flags.push(ITEM_USE_FLAG);
+        assert!(matches!(
+            value.read_optional_fields(&mut Reader::new(&[1])),
             Err(CodecError::UnsupportedPacketFeature(_))
         ));
     }
@@ -459,5 +533,22 @@ mod reference_tests {
         assert_eq!(packet.input_flags, vec![2, 54, 55]);
         assert_eq!(packet.position, PlayerAuthVec3::new(3.0, 4.0, 5.0));
         assert_eq!(packet.client_tick, 7);
+    }
+
+    #[test]
+    fn decodes_block_actions_laid_out_like_the_reference_implementation() {
+        let hex = "0000803f0000004000004040000080400000a04000000000000000000000000004046c6e4601000200000000000000000700000000000000000000000000000101347e7e9003020000";
+        let mut payload: Vec<u8> = (0..hex.len())
+            .step_by(2)
+            .map(|index| u8::from_str_radix(&hex[index..index + 2], 16).unwrap())
+            .collect();
+        payload.extend([0; 28]);
+        let packet = PlayerAuthInputPacket::decode(ProtocolVersion::V1_26_70, &payload).unwrap();
+        assert_eq!(packet.input_flags, vec![2, 54, 55, 35]);
+        assert_eq!(packet.block_actions, vec![PlayerBlockAction {
+            action: PLAYER_ACTION_PREDICT_DESTROY_BLOCK,
+            position: [63, 63, 200],
+            face: 1,
+        }]);
     }
 }

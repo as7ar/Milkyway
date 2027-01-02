@@ -11,7 +11,9 @@ use milkyway_network::{
 use milkyway_plugin_host::{PluginAction, PluginHost};
 use crate::chat::{ChatHub, Outbound};
 use milkyway_protocol::bedrock::{
-    TextPacket, TEXT_TYPE_CHAT, encode_available_commands, encode_update_block,
+    TextPacket, TEXT_TYPE_CHAT, encode_available_commands, encode_level_event, encode_update_block,
+    LEVEL_EVENT_BLOCK_DESTROYED, LEVEL_EVENT_PACKET_ID, LEVEL_EVENT_START_CRACKING,
+    LEVEL_EVENT_STOP_CRACKING,
     initial_player_state_packets, AVAILABLE_COMMANDS_PACKET_ID, encode_add_player,
     encode_move_actor, encode_player_list_add, encode_player_list_remove, encode_remove_actor,
     PlayerView, ADD_PLAYER_PACKET_ID, MOVE_ACTOR_ABSOLUTE_PACKET_ID, PLAYER_LIST_PACKET_ID,
@@ -31,7 +33,7 @@ use milkyway_protocol::bedrock::{
     ServerboundLoadingScreenType, SetLocalPlayerAsInitializedPacket,
 };
 use milkyway_world::{BlockPos, Dimension, WorldSettings};
-use crate::{GameWorld, GameWorldError, PlayerSession, PlayerSessionRegistry, SessionError};
+use crate::{BlockBreakUpdate, GameWorld, GameWorldError, PlayerSession, PlayerSessionRegistry, SessionError};
 use tokio::sync::mpsc;
 use tokio::sync::watch;
 use tokio::task::{JoinError, JoinSet};
@@ -934,7 +936,7 @@ async fn run_login_exchange(
     start_game.server_version = version.game_version().to_owned();
     start_game.movement_settings = PlayerMovementSettings {
         rewind_history_size: 20,
-        server_authoritative_block_breaking: false,
+        server_authoritative_block_breaking: true,
     };
     start_game.settings.base_game_version = version.game_version().to_owned();
     for &(packet_id, payload) in pre_start_game_packets() {
@@ -1441,6 +1443,10 @@ async fn run_play_session(
                             let payload = encode_update_block(position, hash)?;
                             send_raw_packet(connection, UPDATE_BLOCK_PACKET_ID, payload, compression).await?;
                         }
+                        Outbound::LevelEvent { event, position, data } => {
+                            let payload = encode_level_event(event, position, data)?;
+                            send_raw_packet(connection, LEVEL_EVENT_PACKET_ID, payload, compression).await?;
+                        }
                         Outbound::Spawn(player) => {
                             let list = encode_player_list_add(&player)?;
                             send_raw_packet(connection, PLAYER_LIST_PACKET_ID, list, compression).await?;
@@ -1555,6 +1561,15 @@ async fn run_play_session(
                         [movement.rotation.pitch, movement.rotation.yaw, input.head_rotation],
                         movement.on_ground,
                     );
+                    if !input.block_actions.is_empty() {
+                        let updates = config
+                            .game_world
+                            .apply_block_actions(xuid, &input.block_actions, input.client_tick)
+                            .await?;
+                        for update in updates {
+                            publish_block_break(&config.chat, xuid, update);
+                        }
+                    }
 
                     let center = ChunkStreamState::center(movement.position);
                     if center != chunk_stream.center {
@@ -1653,6 +1668,32 @@ async fn run_play_session(
                 5 => return Ok(()),
                 id => tracing::trace!(id, "ignored gameplay packet"),
             }
+        }
+    }
+}
+
+fn publish_block_break(chat: &ChatHub, xuid: &str, update: BlockBreakUpdate) {
+    match update {
+        BlockBreakUpdate::Started { position, ticks } => chat.deliver(None, Outbound::LevelEvent {
+            event: LEVEL_EVENT_START_CRACKING,
+            position,
+            data: i32::try_from(65_535 / ticks.max(1)).unwrap_or(i32::MAX),
+        }),
+        BlockBreakUpdate::Stopped { position } => chat.deliver(None, Outbound::LevelEvent {
+            event: LEVEL_EVENT_STOP_CRACKING,
+            position,
+            data: 0,
+        }),
+        BlockBreakUpdate::Broken { position, previous, hash } => {
+            chat.deliver(None, Outbound::Block { position, hash });
+            chat.deliver(None, Outbound::LevelEvent {
+                event: LEVEL_EVENT_BLOCK_DESTROYED,
+                position,
+                data: previous as i32,
+            });
+        }
+        BlockBreakUpdate::Rejected { position, hash } => {
+            chat.deliver(Some(xuid), Outbound::Block { position, hash });
         }
     }
 }
@@ -2026,6 +2067,10 @@ mod tests {
         ClientCredentials, JwkSetVerifier, NetherNetClient, NetherNetClientConfig, ServerInfo,
     };
     use milkyway_auth::MOJANG_AUDIENCE;
+    use milkyway_protocol::bedrock::{
+        PlayerAuthVec2, PlayerAuthVec3, PlayerBlockAction, PLAYER_ACTION_PREDICT_DESTROY_BLOCK,
+        PLAYER_ACTION_START_BREAK,
+    };
     use std::net::SocketAddr;
     use tempfile::tempdir;
     use tokio::time::timeout;
@@ -2257,6 +2302,7 @@ mod tests {
         );
         network.identity_path = identity_path;
         network.transport.include_loopback_candidates = true;
+        network.transport.udp_bind_addrs = vec!["127.0.0.1:0".parse().unwrap()];
         network.allow_unauthenticated = true;
         network
     }
@@ -2754,6 +2800,37 @@ mod tests {
         let echoed = TextPacket::decode_payload(version, &mut reader).unwrap();
         assert!(echoed.message.starts_with('<') && echoed.message.ends_with("> hello"));
         assert!(!echoed.message.contains("spoofed"));
+
+        for (tick, action, expected_ids) in [
+            (1, PLAYER_ACTION_START_BREAK, vec![LEVEL_EVENT_PACKET_ID]),
+            (20, PLAYER_ACTION_PREDICT_DESTROY_BLOCK, vec![LEVEL_EVENT_PACKET_ID, UPDATE_BLOCK_PACKET_ID]),
+        ] {
+            let input = PlayerAuthInputPacket {
+                rotation: PlayerAuthVec2::new(0.0, 0.0),
+                position: PlayerAuthVec3::new(0.5, 64.0 + PLAYER_EYE_HEIGHT, 0.5),
+                move_vector: PlayerAuthVec2::new(0.0, 0.0),
+                head_rotation: 0.0,
+                input_flags: vec![35],
+                input_mode: 1,
+                play_mode: 0,
+                interaction_model: 1,
+                interact_rotation: PlayerAuthVec2::new(0.0, 0.0),
+                client_tick: tick,
+                position_delta: PlayerAuthVec3::new(0.0, 0.0, 0.0),
+                block_actions: vec![PlayerBlockAction { action, position: [1, 63, 0], face: 1 }],
+                analog_move_vector: PlayerAuthVec2::new(0.0, 0.0),
+                camera_orientation: PlayerAuthVec3::new(0.0, 0.0, 1.0),
+                raw_move_vector: PlayerAuthVec2::new(0.0, 0.0),
+            };
+            let input = encode_packet(&input, version).unwrap();
+            client.send(&compression.encode(&input).unwrap()).await.unwrap();
+            for expected_id in expected_ids {
+                let message = timeout(Duration::from_secs(5), client.recv()).await.unwrap().unwrap();
+                let batch =
+                    BedrockBatch::decode(&compression.decode(&message.payload).unwrap()).unwrap();
+                assert_eq!(batch.packets()[0].id, expected_id);
+            }
+        }
 
         client.close().await;
         shutdown.send(true).unwrap();

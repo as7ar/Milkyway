@@ -5,7 +5,7 @@ mod runtime;
 mod session;
 
 pub use runtime::PluginConfig;
-pub use game::{GameWorld, GameWorldError, PlayerMovementResult};
+pub use game::{BlockBreakUpdate, GameWorld, GameWorldError, PlayerMovementResult};
 pub use runtime::{Result as RuntimeResult, ServerConfig, ServerError, ServerRuntime};
 pub use session::{PlayerSession, PlayerSessionRegistry, SessionError};
 

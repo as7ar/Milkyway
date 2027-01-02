@@ -12,6 +12,7 @@ pub enum Outbound {
     Message(String),
     Kick(String),
     Block { position: [i32; 3], hash: u32 },
+    LevelEvent { event: i32, position: [i32; 3], data: i32 },
     Spawn(Arc<PlayerView>),
     Move(Arc<PlayerView>),
     Despawn { uuid: [u8; 16], unique_id: i64 },

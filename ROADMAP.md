@@ -164,12 +164,13 @@ Implement in milkyway-world and milkyway-entity, integrating through the engine 
 - [x] Define entity IDs, bounded entity registry, lifecycle transitions, transforms, and validated attributes.
 - [x] Add world-backed player entity creation/removal with bounded entity registry and duplicate-XUID protection.
 - [x] Implement server-side player movement validation, bounded displacement, world-border checks, and axis-separated block collision.
-- [x] Decode bounded PlayerAuthInput movement fields for protocol 2225 and 2259; reject unsupported optional inventory, block-action, and vehicle payloads.
+- [x] Decode bounded PlayerAuthInput movement fields for protocol 2225 and 2259; decode bounded block actions and reject unsupported optional inventory and vehicle payloads.
 - [x] Simulate server-authoritative walking, sprint acceleration, jumping, gravity, drag, full-cube collision, and client position/velocity reconciliation.
 - [ ] Extend movement physics to partial block shapes, auto-step, sneak-edge clipping, liquids, climbing, effects, knockback, and gliding.
 - [x] Broadcast authoritative player movement to other players.
 - [x] Keep authenticated player sessions alive after initial world entry and release entities on disconnect.
-- [ ] Implement block and entity interaction.
+- [x] Implement server-validated block breaking with reach and bare-hand break-time checks, crack animation, and replication to other players.
+- [ ] Implement block placement by players and entity interaction.
 - [ ] Add inventory and item foundations.
 - [x] Add a bounded deterministic tick scheduler; integrating it into the engine tick loop remains pending.
 

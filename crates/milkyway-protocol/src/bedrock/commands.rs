@@ -4,6 +4,10 @@ use super::version::ProtocolVersion;
 pub const AVAILABLE_COMMANDS_PACKET_ID: u16 = 76;
 pub const COMMAND_REQUEST_PACKET_ID: u16 = 77;
 pub const UPDATE_BLOCK_PACKET_ID: u16 = 21;
+pub const LEVEL_EVENT_PACKET_ID: u16 = 25;
+pub const LEVEL_EVENT_BLOCK_DESTROYED: i32 = 2001;
+pub const LEVEL_EVENT_START_CRACKING: i32 = 3600;
+pub const LEVEL_EVENT_STOP_CRACKING: i32 = 3601;
 const RAW_TEXT_PARAMETER: u32 = 0x0010_0000 | RAW_TEXT_TYPE;
 const RAW_TEXT_TYPE: u32 = 70;
 const NO_ALIASES: u32 = u32::MAX;
@@ -35,6 +39,16 @@ pub fn encode_available_commands(version: ProtocolVersion, commands: &[(String, 
     }
     writer.write_var_u32(0)?;
     writer.write_var_u32(0)?;
+    Ok(writer.into_inner())
+}
+
+pub fn encode_level_event(event: i32, position: [i32; 3], data: i32) -> Result<Vec<u8>> {
+    let mut writer = Writer::default();
+    writer.write_var_i32(event)?;
+    for value in position {
+        writer.write_f32_le(value as f32)?;
+    }
+    writer.write_var_i32(data)?;
     Ok(writer.into_inner())
 }
 

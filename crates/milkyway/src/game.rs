@@ -4,7 +4,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::physics::{self, PlayerPhysicsState};
 
-use milkyway_protocol::bedrock::{LevelChunkPacket, PlayerAuthInputPacket};
+use milkyway_protocol::bedrock::{
+    LevelChunkPacket, PlayerAuthInputPacket, PlayerBlockAction, PLAYER_ACTION_ABORT_BREAK,
+    PLAYER_ACTION_CONTINUE_DESTROY_BLOCK, PLAYER_ACTION_PREDICT_DESTROY_BLOCK,
+    PLAYER_ACTION_START_BREAK, PLAYER_ACTION_STOP_BREAK,
+};
 use milkyway_entity::{
     Entity, EntityError, EntityId, EntityKind, EntityRegistry, EntityRuntimeId, Rotation, Transform, Vec3,
 };
@@ -19,6 +23,9 @@ const DEFAULT_MAX_ENTITIES: usize = 16_384;
 const PLAYER_HALF_WIDTH: f32 = 0.3;
 const PLAYER_HEIGHT: f32 = 1.8;
 const MAX_PLAYER_INPUT_TICK_GAP: u64 = 20;
+const PLAYER_EYE_HEIGHT: f32 = 1.62;
+const MAX_BLOCK_REACH: f32 = 7.0;
+const BREAK_TICK_TOLERANCE: u64 = 2;
 
 #[derive(Debug, thiserror::Error)]
 pub enum GameWorldError {
@@ -56,6 +63,30 @@ const BLOCK_NAMES: [&str; 7] = [
     "minecraft:glass",
 ];
 
+const HAND_BREAK_TICKS: [u64; BLOCK_NAMES.len()] = [0, 150, 15, 18, 200, 60, 9];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct BlockBreaking {
+    position: BlockPos,
+    started: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BlockBreakUpdate {
+    Started { position: [i32; 3], ticks: u64 },
+    Stopped { position: [i32; 3] },
+    Broken { position: [i32; 3], previous: u32, hash: u32 },
+    Rejected { position: [i32; 3], hash: u32 },
+}
+
+fn block_coordinates(position: BlockPos) -> [i32; 3] {
+    [position.x, position.y, position.z]
+}
+
+fn state_network_hash(state: BlockStateId) -> Option<u32> {
+    BLOCK_NAMES.get(state.0 as usize).map(|name| block_network_hash(name))
+}
+
 fn block_network_hash(name: &str) -> u32 {
     let mut data = vec![10, 0, 0, 8, 4, 0];
     data.extend_from_slice(b"name");
@@ -79,6 +110,7 @@ pub struct GameWorld {
     movement_lock: Mutex<()>,
     player_input_ticks: RwLock<HashMap<String, u64>>,
     player_physics: RwLock<HashMap<String, PlayerPhysicsState>>,
+    player_breaking: Mutex<HashMap<String, BlockBreaking>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -118,6 +150,7 @@ impl GameWorld {
             movement_lock: Mutex::new(()),
             player_input_ticks: RwLock::new(HashMap::new()),
             player_physics: RwLock::new(HashMap::new()),
+            player_breaking: Mutex::new(HashMap::new()),
         })
     }
 
@@ -182,6 +215,7 @@ impl GameWorld {
         entities.remove(entity_id);
         self.player_input_ticks.write().await.remove(xuid);
         self.player_physics.write().await.remove(xuid);
+        self.player_breaking.lock().await.remove(xuid);
         Ok(entity_id)
     }
 
@@ -255,11 +289,7 @@ impl GameWorld {
             min_section_y,
             max_section_y,
             0,
-            |state| {
-                BLOCK_NAMES
-                    .get(state.0 as usize)
-                    .map(|name| block_network_hash(name))
-            },
+            state_network_hash,
         )?;
         Ok(LevelChunkPacket {
             chunk_x: position.x,
@@ -414,6 +444,106 @@ impl GameWorld {
             tick: input.client_tick,
             corrected: movement.corrected,
         })
+    }
+
+    pub async fn apply_block_actions(
+        &self,
+        xuid: &str,
+        actions: &[PlayerBlockAction],
+        tick: u64,
+    ) -> Result<Vec<BlockBreakUpdate>, GameWorldError> {
+        let feet = self
+            .player_entity(xuid)
+            .await
+            .ok_or_else(|| GameWorldError::PlayerNotSpawned(xuid.to_owned()))?
+            .transform()
+            .position;
+        let mut breaking = self.player_breaking.lock().await;
+        let mut updates = Vec::new();
+        for action in actions {
+            let position = BlockPos::new(action.position[0], action.position[1], action.position[2]);
+            match action.action {
+                PLAYER_ACTION_START_BREAK | PLAYER_ACTION_CONTINUE_DESTROY_BLOCK => {
+                    if breaking.get(xuid).is_some_and(|current| current.position == position) {
+                        continue;
+                    }
+                    if let Some(previous) = breaking.remove(xuid) {
+                        updates.push(BlockBreakUpdate::Stopped { position: block_coordinates(previous.position) });
+                    }
+                    let Some((_, ticks)) = self.breakable_block(feet, position).await? else {
+                        continue;
+                    };
+                    breaking.insert(xuid.to_owned(), BlockBreaking { position, started: tick });
+                    updates.push(BlockBreakUpdate::Started { position: block_coordinates(position), ticks });
+                }
+                PLAYER_ACTION_ABORT_BREAK => {
+                    if let Some(previous) = breaking.remove(xuid) {
+                        updates.push(BlockBreakUpdate::Stopped { position: block_coordinates(previous.position) });
+                    }
+                }
+                PLAYER_ACTION_PREDICT_DESTROY_BLOCK | PLAYER_ACTION_STOP_BREAK => {
+                    let current = breaking.remove(xuid);
+                    if let Some(current) = current {
+                        updates.push(BlockBreakUpdate::Stopped { position: block_coordinates(current.position) });
+                    }
+                    let position = match (action.action, current) {
+                        (PLAYER_ACTION_STOP_BREAK, None) => continue,
+                        (PLAYER_ACTION_STOP_BREAK, Some(current)) => current.position,
+                        _ => position,
+                    };
+                    if !self.is_reachable(feet, position) {
+                        continue;
+                    }
+                    let finished = match self.breakable_block(feet, position).await? {
+                        Some((state, ticks)) => current
+                            .filter(|current| {
+                                current.position == position
+                                    && tick.saturating_sub(current.started) + BREAK_TICK_TOLERANCE >= ticks
+                            })
+                            .and_then(|_| state_network_hash(state)),
+                        None => None,
+                    };
+                    if let Some(previous) = finished {
+                        self.world.set_block(position, BlockStateId::AIR).await?;
+                        updates.push(BlockBreakUpdate::Broken {
+                            position: block_coordinates(position),
+                            previous,
+                            hash: block_network_hash(BLOCK_NAMES[0]),
+                        });
+                    } else if let Some(hash) = state_network_hash(self.world.get_block(position).await?) {
+                        updates.push(BlockBreakUpdate::Rejected { position: block_coordinates(position), hash });
+                    }
+                }
+                action => tracing::trace!(action, "ignored player block action"),
+            }
+        }
+        Ok(updates)
+    }
+
+    fn is_reachable(&self, feet: Vec3, position: BlockPos) -> bool {
+        let dx = position.x as f32 + 0.5 - feet.x;
+        let dy = position.y as f32 + 0.5 - feet.y - PLAYER_EYE_HEIGHT;
+        let dz = position.z as f32 + 0.5 - feet.z;
+        self.world.settings().dimension.contains_y(position.y)
+            && dx * dx + dy * dy + dz * dz <= MAX_BLOCK_REACH * MAX_BLOCK_REACH
+    }
+
+    async fn breakable_block(
+        &self,
+        feet: Vec3,
+        position: BlockPos,
+    ) -> Result<Option<(BlockStateId, u64)>, GameWorldError> {
+        if !self.is_reachable(feet, position) || position.y == self.world.settings().dimension.min_y() {
+            return Ok(None);
+        }
+        self.world
+            .generate_chunk(&self.generator, position.chunk_pos())
+            .await?;
+        let state = self.world.get_block(position).await?;
+        if state == BlockStateId::AIR {
+            return Ok(None);
+        }
+        Ok(HAND_BREAK_TICKS.get(state.0 as usize).map(|ticks| (state, *ticks)))
     }
 
     async fn is_on_ground(&self, position: Vec3) -> Result<bool, GameWorldError> {
@@ -623,6 +753,7 @@ mod tests {
             interact_rotation: milkyway_protocol::bedrock::PlayerAuthVec2::new(0.0, 0.0),
             client_tick: tick,
             position_delta: milkyway_protocol::bedrock::PlayerAuthVec3::new(0.0, 0.0, 0.0),
+            block_actions: Vec::new(),
             analog_move_vector: milkyway_protocol::bedrock::PlayerAuthVec2::new(1.0, 0.0),
             camera_orientation: milkyway_protocol::bedrock::PlayerAuthVec3::new(0.0, 0.0, 1.0),
             raw_move_vector: milkyway_protocol::bedrock::PlayerAuthVec2::new(1.0, 0.0),
@@ -699,6 +830,85 @@ mod tests {
         assert!((next.position.y - 64.7532).abs() < 0.001);
         assert!((next.velocity.y - 0.248136).abs() < 0.001);
         assert!(!next.on_ground);
+    }
+
+    fn block_action(action: i32, position: [i32; 3]) -> PlayerBlockAction {
+        PlayerBlockAction { action, position, face: 1 }
+    }
+
+    async fn dirt_world() -> GameWorld {
+        let world = game_world();
+        world.spawn_player("xuid-1").await.unwrap();
+        world.set_named_block([1, 64, 0], "minecraft:dirt").await.unwrap();
+        world
+    }
+
+    #[tokio::test]
+    async fn breaks_a_block_after_its_break_time() {
+        let world = dirt_world().await;
+        let position = [1, 64, 0];
+        let started = world
+            .apply_block_actions("xuid-1", &[block_action(PLAYER_ACTION_START_BREAK, position)], 10)
+            .await
+            .unwrap();
+        assert_eq!(started, vec![BlockBreakUpdate::Started { position, ticks: 15 }]);
+        let repeated = world
+            .apply_block_actions("xuid-1", &[block_action(PLAYER_ACTION_CONTINUE_DESTROY_BLOCK, position)], 15)
+            .await
+            .unwrap();
+        assert!(repeated.is_empty());
+
+        let finish = [
+            block_action(PLAYER_ACTION_PREDICT_DESTROY_BLOCK, position),
+            block_action(PLAYER_ACTION_STOP_BREAK, [0; 3]),
+        ];
+        let finished = world.apply_block_actions("xuid-1", &finish, 25).await.unwrap();
+        assert_eq!(finished, vec![
+            BlockBreakUpdate::Stopped { position },
+            BlockBreakUpdate::Broken {
+                position,
+                previous: block_network_hash("minecraft:dirt"),
+                hash: block_network_hash("minecraft:air"),
+            },
+        ]);
+        assert_eq!(world.world().get_block(BlockPos::new(1, 64, 0)).await.unwrap(), BlockStateId::AIR);
+    }
+
+    #[tokio::test]
+    async fn rejects_early_unstarted_and_aborted_breaks() {
+        let world = dirt_world().await;
+        let position = [1, 64, 0];
+        let rejected = BlockBreakUpdate::Rejected { position, hash: block_network_hash("minecraft:dirt") };
+        let start = [block_action(PLAYER_ACTION_START_BREAK, position)];
+        let predict = [block_action(PLAYER_ACTION_PREDICT_DESTROY_BLOCK, position)];
+
+        assert_eq!(world.apply_block_actions("xuid-1", &predict, 1).await.unwrap(), vec![rejected]);
+        world.apply_block_actions("xuid-1", &start, 2).await.unwrap();
+        let early = world.apply_block_actions("xuid-1", &predict, 5).await.unwrap();
+        assert_eq!(early.last(), Some(&rejected));
+
+        world.apply_block_actions("xuid-1", &start, 6).await.unwrap();
+        let abort = [block_action(PLAYER_ACTION_ABORT_BREAK, position)];
+        assert_eq!(
+            world.apply_block_actions("xuid-1", &abort, 7).await.unwrap(),
+            vec![BlockBreakUpdate::Stopped { position }]
+        );
+        assert_eq!(world.apply_block_actions("xuid-1", &predict, 100).await.unwrap(), vec![rejected]);
+        assert_eq!(world.world().get_block(BlockPos::new(1, 64, 0)).await.unwrap(), BlockStateId(2));
+    }
+
+    #[tokio::test]
+    async fn ignores_block_actions_out_of_reach_without_loading_chunks() {
+        let world = game_world();
+        world.spawn_player("xuid-1").await.unwrap();
+        for position in [[40, 64, 0], [i32::MAX, 63, i32::MIN], [0, i32::MIN, 0]] {
+            let actions = [
+                block_action(PLAYER_ACTION_START_BREAK, position),
+                block_action(PLAYER_ACTION_PREDICT_DESTROY_BLOCK, position),
+            ];
+            assert!(world.apply_block_actions("xuid-1", &actions, 500).await.unwrap().is_empty());
+        }
+        assert_eq!(world.world().chunk_count().await, 1);
     }
 
     #[tokio::test]
