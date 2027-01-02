@@ -2,10 +2,12 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::inventory::{PlayerInventory, Stack};
 use crate::physics::{self, PlayerPhysicsState};
 
 use milkyway_protocol::bedrock::{
-    LevelChunkPacket, PlayerAuthInputPacket, PlayerBlockAction, PLAYER_ACTION_ABORT_BREAK,
+    ItemStack, ItemStackRequest, ItemUse, LevelChunkPacket, PlayerAuthInputPacket,
+    PlayerBlockAction, StackChange, PLAYER_ACTION_ABORT_BREAK, USE_ITEM_CLICK_BLOCK,
     PLAYER_ACTION_CONTINUE_DESTROY_BLOCK, PLAYER_ACTION_PREDICT_DESTROY_BLOCK,
     PLAYER_ACTION_START_BREAK, PLAYER_ACTION_STOP_BREAK,
 };
@@ -63,6 +65,17 @@ const BLOCK_NAMES: [&str; 7] = [
     "minecraft:glass",
 ];
 
+const ITEM_IDS: [i16; BLOCK_NAMES.len()] = [0, 1, 3, 2, 4, 5, 20];
+const BLOCK_DROPS: [Option<BlockStateId>; BLOCK_NAMES.len()] = [
+    None,
+    Some(BlockStateId(4)),
+    Some(BlockStateId(2)),
+    Some(BlockStateId(2)),
+    Some(BlockStateId(4)),
+    Some(BlockStateId(5)),
+    None,
+];
+const PLACEMENT_TOLERANCE: f32 = 0.01;
 const HAND_BREAK_TICKS: [u64; BLOCK_NAMES.len()] = [0, 150, 15, 18, 200, 60, 9];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,6 +90,24 @@ pub enum BlockBreakUpdate {
     Stopped { position: [i32; 3] },
     Broken { position: [i32; 3], previous: u32, hash: u32 },
     Rejected { position: [i32; 3], hash: u32 },
+    Collected { slot: u32, item: ItemStack },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlockPlacement {
+    pub placed: Option<([i32; 3], u32)>,
+    pub restored: Option<([i32; 3], u32)>,
+    pub slot: u32,
+    pub item: Option<ItemStack>,
+}
+
+fn network_item(stack: Stack) -> Option<ItemStack> {
+    Some(ItemStack {
+        item_id: *ITEM_IDS.get(stack.block.0 as usize)?,
+        count: u16::from(stack.count),
+        block_hash: state_network_hash(stack.block)?,
+        stack_id: stack.id,
+    })
 }
 
 fn block_coordinates(position: BlockPos) -> [i32; 3] {
@@ -111,6 +142,7 @@ pub struct GameWorld {
     player_input_ticks: RwLock<HashMap<String, u64>>,
     player_physics: RwLock<HashMap<String, PlayerPhysicsState>>,
     player_breaking: Mutex<HashMap<String, BlockBreaking>>,
+    inventories: Mutex<HashMap<String, PlayerInventory>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -151,6 +183,7 @@ impl GameWorld {
             player_input_ticks: RwLock::new(HashMap::new()),
             player_physics: RwLock::new(HashMap::new()),
             player_breaking: Mutex::new(HashMap::new()),
+            inventories: Mutex::new(HashMap::new()),
         })
     }
 
@@ -202,6 +235,7 @@ impl GameWorld {
         entities.insert(entity)?;
         players.insert(xuid.to_owned(), entity_id);
         self.player_physics.write().await.insert(xuid.to_owned(), PlayerPhysicsState::spawned());
+        self.inventories.lock().await.insert(xuid.to_owned(), PlayerInventory::default());
         Ok(entity_id)
     }
 
@@ -216,6 +250,7 @@ impl GameWorld {
         self.player_input_ticks.write().await.remove(xuid);
         self.player_physics.write().await.remove(xuid);
         self.player_breaking.lock().await.remove(xuid);
+        self.inventories.lock().await.remove(xuid);
         Ok(entity_id)
     }
 
@@ -500,16 +535,19 @@ impl GameWorld {
                                 current.position == position
                                     && tick.saturating_sub(current.started) + BREAK_TICK_TOLERANCE >= ticks
                             })
-                            .and_then(|_| state_network_hash(state)),
+                            .and_then(|_| Some((state, state_network_hash(state)?))),
                         None => None,
                     };
-                    if let Some(previous) = finished {
+                    if let Some((state, previous)) = finished {
                         self.world.set_block(position, BlockStateId::AIR).await?;
                         updates.push(BlockBreakUpdate::Broken {
                             position: block_coordinates(position),
                             previous,
                             hash: block_network_hash(BLOCK_NAMES[0]),
                         });
+                        if let Some(drop) = BLOCK_DROPS.get(state.0 as usize).copied().flatten() {
+                            updates.extend(self.collect(xuid, drop).await);
+                        }
                     } else if let Some(hash) = state_network_hash(self.world.get_block(position).await?) {
                         updates.push(BlockBreakUpdate::Rejected { position: block_coordinates(position), hash });
                     }
@@ -518,6 +556,132 @@ impl GameWorld {
             }
         }
         Ok(updates)
+    }
+
+    async fn collect(&self, xuid: &str, block: BlockStateId) -> Option<BlockBreakUpdate> {
+        let mut inventories = self.inventories.lock().await;
+        let inventory = inventories.get_mut(xuid)?;
+        let slot = inventory.add(block)?;
+        Some(BlockBreakUpdate::Collected {
+            slot: slot as u32,
+            item: inventory.stack(slot).and_then(network_item)?,
+        })
+    }
+
+    pub async fn inventory_items(&self, xuid: &str) -> Vec<Option<ItemStack>> {
+        self.inventories.lock().await.get(xuid).map_or_else(Vec::new, |inventory| {
+            inventory.stacks().map(|stack| stack.and_then(network_item)).collect()
+        })
+    }
+
+    pub async fn cursor_item(&self, xuid: &str) -> Option<ItemStack> {
+        self.inventories.lock().await.get(xuid)?.cursor().and_then(network_item)
+    }
+
+    pub async fn select_hotbar_slot(&self, xuid: &str, slot: u8) -> bool {
+        self.inventories
+            .lock()
+            .await
+            .get_mut(xuid)
+            .is_some_and(|inventory| inventory.select(usize::from(slot)))
+    }
+
+    pub async fn apply_item_request(
+        &self,
+        xuid: &str,
+        request: &ItemStackRequest,
+    ) -> Option<Vec<StackChange>> {
+        self.inventories.lock().await.get_mut(xuid)?.apply(request)
+    }
+
+    pub async fn stow_cursor(&self, xuid: &str) -> bool {
+        self.inventories
+            .lock()
+            .await
+            .get_mut(xuid)
+            .is_some_and(PlayerInventory::stow_cursor)
+    }
+
+    pub async fn place_block(
+        &self,
+        xuid: &str,
+        item_use: &ItemUse,
+    ) -> Result<Option<BlockPlacement>, GameWorldError> {
+        if item_use.action != USE_ITEM_CLICK_BLOCK {
+            return Ok(None);
+        }
+        let _movement = self.movement_lock.lock().await;
+        let feet = self
+            .player_entity(xuid)
+            .await
+            .ok_or_else(|| GameWorldError::PlayerNotSpawned(xuid.to_owned()))?
+            .transform()
+            .position;
+        let mut inventories = self.inventories.lock().await;
+        let inventory = inventories
+            .get_mut(xuid)
+            .ok_or_else(|| GameWorldError::PlayerNotSpawned(xuid.to_owned()))?;
+        if !usize::try_from(item_use.hotbar_slot).is_ok_and(|slot| inventory.select(slot)) {
+            return Ok(None);
+        }
+        let slot = inventory.selected();
+        let Some(stack) = inventory.stack(slot) else {
+            return Ok(None);
+        };
+        let mut placement = BlockPlacement {
+            placed: None,
+            restored: None,
+            slot: slot as u32,
+            item: network_item(stack),
+        };
+        let clicked = BlockPos::new(item_use.position[0], item_use.position[1], item_use.position[2]);
+        if !self.is_reachable(feet, clicked) {
+            return Ok(Some(placement));
+        }
+        let [dx, dy, dz] = match item_use.face {
+            0 => [0, -1, 0],
+            1 => [0, 1, 0],
+            2 => [0, 0, -1],
+            3 => [0, 0, 1],
+            4 => [-1, 0, 0],
+            5 => [1, 0, 0],
+            _ => return Ok(Some(placement)),
+        };
+        let target = BlockPos::new(clicked.x + dx, clicked.y + dy, clicked.z + dz);
+        if !self.world.settings().dimension.contains_y(target.y) {
+            return Ok(Some(placement));
+        }
+        self.world.generate_chunk(&self.generator, clicked.chunk_pos()).await?;
+        self.world.generate_chunk(&self.generator, target.chunk_pos()).await?;
+        let current = self.world.get_block(target).await?;
+        let allowed = current == BlockStateId::AIR
+            && self.is_reachable(feet, target)
+            && self.world.get_block(clicked).await? != BlockStateId::AIR
+            && !self.is_occupied(target).await;
+        if !allowed {
+            placement.restored = state_network_hash(current).map(|hash| (block_coordinates(target), hash));
+            return Ok(Some(placement));
+        }
+        self.world.set_block(target, stack.block).await?;
+        inventory.take_one(slot);
+        placement.placed = state_network_hash(stack.block).map(|hash| (block_coordinates(target), hash));
+        placement.item = inventory.stack(slot).and_then(network_item);
+        Ok(Some(placement))
+    }
+
+    async fn is_occupied(&self, block: BlockPos) -> bool {
+        let entities = self.entities.read().await;
+        let players = self.players.read().await;
+        let overlaps = |low: f32, high: f32, block: i32| {
+            high - PLACEMENT_TOLERANCE > block as f32 && low + PLACEMENT_TOLERANCE < block as f32 + 1.0
+        };
+        let occupied = players.values().filter_map(|id| entities.get(*id)).any(|player| {
+            let position = player.transform().position;
+            overlaps(position.x - PLAYER_HALF_WIDTH, position.x + PLAYER_HALF_WIDTH, block.x)
+                && overlaps(position.y, position.y + PLAYER_HEIGHT, block.y)
+                && overlaps(position.z - PLAYER_HALF_WIDTH, position.z + PLAYER_HALF_WIDTH, block.z)
+        });
+        occupied
     }
 
     fn is_reachable(&self, feet: Vec3, position: BlockPos) -> bool {
@@ -753,6 +917,8 @@ mod tests {
             interact_rotation: milkyway_protocol::bedrock::PlayerAuthVec2::new(0.0, 0.0),
             client_tick: tick,
             position_delta: milkyway_protocol::bedrock::PlayerAuthVec3::new(0.0, 0.0, 0.0),
+            item_use: None,
+            item_stack_request: None,
             block_actions: Vec::new(),
             analog_move_vector: milkyway_protocol::bedrock::PlayerAuthVec2::new(1.0, 0.0),
             camera_orientation: milkyway_protocol::bedrock::PlayerAuthVec3::new(0.0, 0.0, 1.0),
@@ -863,6 +1029,13 @@ mod tests {
             block_action(PLAYER_ACTION_STOP_BREAK, [0; 3]),
         ];
         let finished = world.apply_block_actions("xuid-1", &finish, 25).await.unwrap();
+        let item = ItemStack {
+            item_id: 3,
+            count: 1,
+            block_hash: block_network_hash("minecraft:dirt"),
+            stack_id: 1,
+        };
+        assert_eq!(world.inventory_items("xuid-1").await[0], Some(item));
         assert_eq!(finished, vec![
             BlockBreakUpdate::Stopped { position },
             BlockBreakUpdate::Broken {
@@ -870,6 +1043,7 @@ mod tests {
                 previous: block_network_hash("minecraft:dirt"),
                 hash: block_network_hash("minecraft:air"),
             },
+            BlockBreakUpdate::Collected { slot: 0, item },
         ]);
         assert_eq!(world.world().get_block(BlockPos::new(1, 64, 0)).await.unwrap(), BlockStateId::AIR);
     }
@@ -895,6 +1069,45 @@ mod tests {
         );
         assert_eq!(world.apply_block_actions("xuid-1", &predict, 100).await.unwrap(), vec![rejected]);
         assert_eq!(world.world().get_block(BlockPos::new(1, 64, 0)).await.unwrap(), BlockStateId(2));
+    }
+
+    fn click(position: [i32; 3], face: u8) -> ItemUse {
+        ItemUse { action: USE_ITEM_CLICK_BLOCK, position, face, hotbar_slot: 0 }
+    }
+
+    #[tokio::test]
+    async fn places_held_blocks_and_consumes_them() {
+        let world = game_world();
+        world.spawn_player("xuid-1").await.unwrap();
+        assert_eq!(world.place_block("xuid-1", &click([2, 63, 0], 1)).await.unwrap(), None);
+        world.collect("xuid-1", BlockStateId(2)).await.unwrap();
+
+        let placement = world.place_block("xuid-1", &click([2, 63, 0], 1)).await.unwrap().unwrap();
+        assert_eq!(placement.placed, Some(([2, 64, 0], block_network_hash("minecraft:dirt"))));
+        assert_eq!(placement.item, None);
+        assert_eq!(world.world().get_block(BlockPos::new(2, 64, 0)).await.unwrap(), BlockStateId(2));
+        assert_eq!(world.place_block("xuid-1", &click([2, 64, 0], 1)).await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn rejects_obstructed_floating_and_distant_placements() {
+        let world = game_world();
+        world.spawn_player("xuid-1").await.unwrap();
+        world.collect("xuid-1", BlockStateId(2)).await.unwrap();
+        let air = block_network_hash("minecraft:air");
+        for (position, face, restored) in [
+            ([0, 63, 0], 1, Some(([0, 64, 0], air))),
+            ([2, 65, 0], 1, Some(([2, 66, 0], air))),
+            ([2, 62, 0], 1, Some(([2, 63, 0], block_network_hash("minecraft:stone")))),
+            ([2, 63, 0], 9, None),
+            ([40, 63, 0], 1, None),
+            ([i32::MAX, 63, i32::MIN], 5, None),
+        ] {
+            let placement = world.place_block("xuid-1", &click(position, face)).await.unwrap().unwrap();
+            assert_eq!(placement.placed, None);
+            assert_eq!(placement.restored, restored);
+            assert_eq!(placement.item.unwrap().count, 1);
+        }
     }
 
     #[tokio::test]

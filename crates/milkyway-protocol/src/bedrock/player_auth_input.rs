@@ -1,4 +1,5 @@
 use super::binary::{CodecError, Reader, Result, Writer};
+use super::inventory::{read_item_stack_request, read_item_use, ItemStackRequest, ItemUse};
 use super::packet::BedrockPacketCodec;
 use super::version::ProtocolVersion;
 
@@ -73,6 +74,8 @@ pub struct PlayerAuthInputPacket {
     pub interact_rotation: PlayerAuthVec2,
     pub client_tick: u64,
     pub position_delta: PlayerAuthVec3,
+    pub item_use: Option<ItemUse>,
+    pub item_stack_request: Option<ItemStackRequest>,
     pub block_actions: Vec<PlayerBlockAction>,
     pub analog_move_vector: PlayerAuthVec2,
     pub camera_orientation: PlayerAuthVec3,
@@ -153,10 +156,14 @@ impl PlayerAuthInputPacket {
 
     fn read_optional_fields(&mut self, reader: &mut Reader<'_>) -> Result<()> {
         if self.read_presence(reader, ITEM_USE_FLAG)? {
-            return Err(CodecError::UnsupportedPacketFeature("item use transaction in PlayerAuthInput"));
+            self.item_use = Some(read_item_use(reader)?);
         }
         if self.read_presence(reader, ITEM_STACK_REQUEST_FLAG)? {
-            return Err(CodecError::UnsupportedPacketFeature("item stack request in PlayerAuthInput"));
+            let request = read_item_stack_request(reader)?;
+            if !request.is_supported() && reader.is_empty() {
+                return Err(CodecError::UnsupportedPacketFeature("item stack request in PlayerAuthInput"));
+            }
+            self.item_stack_request = Some(request);
         }
         if self.read_presence(reader, BLOCK_ACTIONS_FLAG)? {
             self.block_actions = read_block_actions(reader)?;
@@ -271,6 +278,8 @@ impl BedrockPacketCodec for PlayerAuthInputPacket {
             interact_rotation,
             client_tick,
             position_delta,
+            item_use: None,
+            item_stack_request: None,
             block_actions: Vec::new(),
             analog_move_vector: PlayerAuthVec2::new(0.0, 0.0),
             camera_orientation: PlayerAuthVec3::new(0.0, 0.0, 0.0),
@@ -366,6 +375,8 @@ mod tests {
             interact_rotation: PlayerAuthVec2::new(12.0, 90.0),
             client_tick: 123456,
             position_delta: PlayerAuthVec3::new(0.0, 0.0, 0.1),
+            item_use: None,
+            item_stack_request: None,
             block_actions: Vec::new(),
             analog_move_vector: PlayerAuthVec2::new(0.0, 1.0),
             camera_orientation: PlayerAuthVec3::new(0.0, 0.0, 1.0),
@@ -387,7 +398,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_optional_item_and_vehicle_payloads_until_their_codecs_exist() {
+    fn rejects_encoding_optional_item_and_vehicle_payloads() {
         for flag in [34, 36, 45] {
             let mut value = packet();
             value.input_flags.push(flag);
@@ -447,9 +458,29 @@ mod tests {
         let mut value = packet();
         value.input_flags.push(ITEM_USE_FLAG);
         assert!(matches!(
-            value.read_optional_fields(&mut Reader::new(&[1])),
-            Err(CodecError::UnsupportedPacketFeature(_))
+            value.read_optional_fields(&mut Reader::new(&[0])),
+            Err(CodecError::InvalidPacketFields(_))
         ));
+    }
+
+    #[test]
+    fn reads_item_use_and_mining_requests_before_block_actions() {
+        let mut value = packet();
+        value.input_flags.extend([ITEM_USE_FLAG, ITEM_STACK_REQUEST_FLAG, BLOCK_ACTIONS_FLAG]);
+        let mut payload = vec![1, 0, 0, 0];
+        payload.extend([0, 1, 1, 126, 4, 1, 4, 0]);
+        payload.extend([0; 8 + 24 + 3]);
+        payload.extend([1, 1, 1, 9, 11, 4, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0]);
+        payload.extend([1, 1, 0, 1, 126, 4, 2, 0, 0]);
+        let mut reader = Reader::new(&payload);
+        value.read_optional_fields(&mut reader).unwrap();
+        assert!(reader.is_empty());
+        assert_eq!(value.item_use.unwrap().position, [-1, 63, 2]);
+        assert_eq!(
+            value.item_stack_request.unwrap().actions,
+            vec![crate::bedrock::StackAction::MineBlock { hotbar_slot: 2, stack_id: 7 }]
+        );
+        assert_eq!(value.block_actions[0].position, [-1, 63, 2]);
     }
 
     #[test]

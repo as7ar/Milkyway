@@ -58,6 +58,16 @@ async fn main() {
             u32::from(LEVEL_EVENT_PACKET_ID),
             &encode_level_event(LEVEL_EVENT_START_CRACKING, [-1, 64, 2], 436).unwrap(),
         );
+        let item = ItemStack { item_id: 3, count: 5, block_hash: 3_690_217_760, stack_id: 7 };
+        let change = StackChange { container: CONTAINER_HOTBAR, slot: 1, count: 5, stack_id: 7 };
+        for (id, payload) in [
+            (INVENTORY_CONTENT_PACKET_ID, encode_inventory_content(INVENTORY_WINDOW_ID, &[Some(item), None])),
+            (INVENTORY_SLOT_PACKET_ID, encode_inventory_slot(INVENTORY_WINDOW_ID, 1, Some(&item))),
+            (ITEM_STACK_RESPONSE_PACKET_ID, encode_item_stack_response(-1, Some(&[change]))),
+            (CONTAINER_OPEN_PACKET_ID, encode_open_inventory([0, 64, 0])),
+        ] {
+            print_line(version, u32::from(id), &payload.unwrap());
+        }
         emit(version, &TextPacket {
             text_type: TEXT_TYPE_CHAT,
             source_name: "ASTAR".to_owned(),

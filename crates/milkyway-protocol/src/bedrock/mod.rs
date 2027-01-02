@@ -14,6 +14,7 @@ mod player_view;
 mod resource_packs;
 mod registries;
 mod initialization;
+mod inventory;
 mod start_game;
 mod text;
 mod version;
@@ -72,6 +73,17 @@ pub use start_game::{
     MAX_START_GAME_EXPERIMENTS, MAX_START_GAME_GAME_RULES,
 };
 pub use text::{TextPacket, TEXT_TYPE_CHAT, TEXT_TYPE_RAW};
+pub use inventory::{
+    decode_inventory_transaction, decode_item_stack_requests, decode_selected_slot,
+    encode_container_close, encode_inventory_content, encode_inventory_slot,
+    encode_item_stack_response, encode_open_inventory, is_open_inventory_request,
+    InventoryTransaction, ItemStack, ItemStackRequest, ItemUse, StackAction, StackChange,
+    StackSlot, CONTAINER_CLOSE_PACKET_ID, CONTAINER_COMBINED_INVENTORY, CONTAINER_CURSOR,
+    CONTAINER_HOTBAR, CONTAINER_INVENTORY, CONTAINER_OPEN_PACKET_ID, INTERACT_PACKET_ID,
+    INVENTORY_CONTENT_PACKET_ID, INVENTORY_SLOT_PACKET_ID, INVENTORY_TRANSACTION_PACKET_ID,
+    INVENTORY_WINDOW_ID, ITEM_STACK_REQUEST_PACKET_ID, ITEM_STACK_RESPONSE_PACKET_ID,
+    MOB_EQUIPMENT_PACKET_ID, UI_WINDOW_ID, USE_ITEM_CLICK_BLOCK,
+};
 pub use player_state::initial_player_state_packets;
 pub use player_view::{
     encode_add_player, encode_move_actor, encode_player_list_add, encode_player_list_remove,
